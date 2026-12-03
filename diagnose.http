@@ -1,0 +1,26 @@
+### 请求1：第一轮诊断，问 lisi
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "test-1",
+  "question": "帮我看看lisi为什么登录失败"
+}
+
+### 请求2：同一个会话追问，不带人名，专测记忆
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "test-1",
+  "question": "他是输错了几次密码才被锁的？"
+}
+
+### 请求3：换一个会话问同样的话，专测会话隔离
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "test-2",
+  "question": "他是输错了几次密码才被锁的？"
+}

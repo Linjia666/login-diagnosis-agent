@@ -1,0 +1,2 @@
+bigmodel:
+  api-key: ${BIGMODEL_API_KEY}

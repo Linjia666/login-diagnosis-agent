@@ -8,6 +8,8 @@ public class LoginDiagnosisAgentApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(LoginDiagnosisAgentApplication.class, args);
+        System.out.println("env=[" + System.getenv("BIGMODEL_API_KEY") + "]");
+
     }
 
 }

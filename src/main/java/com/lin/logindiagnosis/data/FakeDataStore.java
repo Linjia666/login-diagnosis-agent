@@ -31,6 +31,12 @@ public class FakeDataStore {
         loginRecords.put("wangwu", List.of(
                 new LoginRecord("wangwu", "2026-12-03 21:10:00", false, "TOKEN_EXPIRED")
         ));
+        // 场景四：密码过期——状态正常、令牌正常，只有密码过期标记为 true
+        accounts.put("zhaoliu", new Account("zhaoliu", "NORMAL", true, false));
+        // zhaoliu 的日志：失败原因码 PASSWORD_EXPIRED，和账号里的过期标记互相印证
+        loginRecords.put("zhaoliu", List.of(
+                new LoginRecord("zhaoliu", "2026-12-03 21:20:00", false, "PASSWORD_EXPIRED")
+        ));
     }
 
     public Account findByUsername(String username) {
