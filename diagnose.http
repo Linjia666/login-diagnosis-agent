@@ -69,3 +69,115 @@ Content-Type: application/json
   "sessionId": "eval-10",
   "question": "工单：用户meiyou反映无法登录，请诊断原因"
 }
+
+### 流式测试：看返回的中文正不正常
+GET http://localhost:8081/api/diagnose/stream?sessionId=s2&question=帮我看看lisi为什么登录失败
+
+
+
+### 首次诊断：问 lisi 为什么登录失败
+### 预期：conclusion 提到账号锁定；evidence 提到账号状态 LOCKED
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+"sessionId": "persist-1",
+"question": "帮我看看lisi为什么登录失败"
+}
+
+
+
+### ============================================================
+### 企业级记忆 · 第 1 步验收：对话快照版本化
+### 玩法：三条请求依次发送，然后去 MySQL 查快照表
+### 原理：每条消息存一次库，就多一个版本，所以版本号会涨好几次
+### ============================================================
+
+
+### 问 lisi
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "ver-1",
+  "question": "帮我看看lisi为什么登录失败"
+}
+
+###
+
+
+### 换个账号问 wangwu
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "ver-1",
+  "question": "再看看wangwu为什么登录失败"
+}
+
+###
+
+
+### 用指代追问，顺带验记忆还连着
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "ver-1",
+  "question": "第一个账号和第二个账号，哪个的情况更严重"
+}
+
+
+###====================agent_memory测试=============
+### 写第 1 版：默认货币 CNY
+POST http://localhost:8081/api/memory
+Content-Type: application/json
+
+{
+  "userId": "user_10001",
+  "agentId": "login_diagnosis_agent",
+  "type": "preference",
+  "key": "default_currency",
+  "value": "CNY",
+  "description": "用户默认使用人民币",
+  "sourceType": "user_explicit"
+}
+
+###
+
+### 写第 2 版：同 key 改成 USD（模拟用户改了偏好）
+POST http://localhost:8081/api/memory
+Content-Type: application/json
+
+{
+  "userId": "user_10001",
+  "agentId": "login_diagnosis_agent",
+  "type": "preference",
+  "key": "default_currency",
+  "value": "USD",
+  "description": "用户改口说默认用美元",
+  "sourceType": "user_explicit"
+}
+
+###
+
+### 查当前值：预期只返回一行，USD，version=2，status=ACTIVE
+GET http://localhost:8081/api/memory?userId=user_10001&agentId=login_diagnosis_agent&key=default_currency
+
+###
+
+### 查历史：预期两行，v1 是 CNY/SUPERSEDED，v2 是 USD/ACTIVE
+GET http://localhost:8081/api/memory/history?userId=user_10001&agentId=login_diagnosis_agent&key=default_currency
+
+###
+
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{ "sessionId": "mail-1", "question": "记一下：锁定类问题通知到我的QQ邮箱 cn3135198648@qq.com" }
+
+###
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{ "sessionId": "mail-1", "question": "帮我看看lisi为什么登录失败" }

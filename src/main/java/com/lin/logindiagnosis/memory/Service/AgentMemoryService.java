@@ -1,4 +1,4 @@
-package com.lin.logindiagnosis.memory;
+package com.lin.logindiagnosis.memory.Service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -64,5 +64,13 @@ public class AgentMemoryService {
                         "WHERE tenant_id = 'default' AND user_id =? AND agent_id =? AND content_key =? " +
                         "ORDER BY version",
                 userId, agentId, key);
+    }
+    // 读：取某个用户在某个 Agent 下全部生效的记忆（召回时用，一次全捞出来给 Agent 看）
+    public List<Map<String, Object>> findAllActive(String userId, String agentId) {
+        return jdbcTemplate.queryForList(
+                "SELECT content_key, content_value, description FROM agent_memory " +
+                        "WHERE tenant_id = 'default' AND user_id = ? AND agent_id = ? AND status = 'ACTIVE' " +
+                        "AND (expires_at IS NULL OR expires_at > NOW())",
+                userId, agentId);
     }
 }

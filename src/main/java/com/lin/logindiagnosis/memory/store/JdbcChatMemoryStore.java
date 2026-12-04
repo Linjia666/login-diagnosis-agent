@@ -1,4 +1,4 @@
-package com.lin.logindiagnosis.memory;
+package com.lin.logindiagnosis.memory.store;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageDeserializer;

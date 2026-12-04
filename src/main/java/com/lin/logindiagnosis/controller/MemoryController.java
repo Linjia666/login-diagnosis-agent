@@ -1,6 +1,6 @@
 package com.lin.logindiagnosis.controller;
 
-import com.lin.logindiagnosis.memory.AgentMemoryService;
+import com.lin.logindiagnosis.memory.Service.AgentMemoryService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
