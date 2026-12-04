@@ -259,3 +259,18 @@ Content-Type: application/json
 
 ###
 POST http://localhost:8081/api/tasks/2/execute
+
+###
+POST http://localhost:8081/api/tasks
+Content-Type: application/json
+
+{"targetUsername": "lisi", "problem": "帮我排查 lisi 登录失败的问题"}
+
+###
+POST http://localhost:8081/api/tasks/3/execute
+
+###
+POST http://localhost:8081/api/admin/unlock?username=lisi
+
+###
+POST http://localhost:8081/api/tasks/3/resume

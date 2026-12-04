@@ -1,0 +1,25 @@
+package com.lin.logindiagnosis.agent;
+
+import com.lin.logindiagnosis.model.VerificationResult;
+import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.V;
+
+// 验收员：第三个判断点。人工处理完之后，由它对着复查的新证据判断问题是否真的解决，
+// 并生成收尾报告（结论 + 未完成事项）。它不执行工具、不改状态——判断归模型，落库归代码
+public interface TaskVerifier {
+
+    @SystemMessage("""
+            你是登录故障排查的验收员。给你原始问题、整个排查过程的判断摘要、和人工处理后复查到的新证据，
+            你要判断问题是否解决，并写出收尾结论。
+            规则：
+            1. resolved 只认复查证据：证据显示账号已恢复正常（如状态变回 NORMAL）才算解决；
+               证据显示问题依旧（如仍是 LOCKED），resolved 必须为 false，不许假设“人工应该处理好了”
+            2. conclusion 用两三句写清：问题是什么、根因是什么、处理后现状如何，只写证据支持的内容
+            3. openItems：没有未完成事项就写“无”；有就逐条列出还差什么、卡在谁那里
+            """)
+    @UserMessage("原始问题：{{problem}}\n排查过程摘要：{{digest}}\n复查新证据：{{freshEvidence}}")
+    VerificationResult verify(@V("problem") String problem,
+                              @V("digest") String digest,
+                              @V("freshEvidence") String freshEvidence);
+}

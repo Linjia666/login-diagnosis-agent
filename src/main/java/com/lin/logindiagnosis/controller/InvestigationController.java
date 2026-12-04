@@ -52,4 +52,10 @@ public class InvestigationController {
         private String targetUsername;
         private String problem;
     }
+
+    // 恢复：人工在登录系统侧处理完后回执，触发复查验收和收尾
+    @PostMapping("/{id}/resume")
+    public Map<String, Object> resume(@PathVariable long id) {
+        return taskExecutor.resume(id);
+    }
 }

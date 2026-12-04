@@ -1,7 +1,10 @@
 package com.lin.logindiagnosis.task;
+
 import com.lin.logindiagnosis.agent.HandbookAgent;
 import com.lin.logindiagnosis.agent.StepJudge;
+import com.lin.logindiagnosis.agent.TaskVerifier;
 import com.lin.logindiagnosis.model.StepJudgment;
+import com.lin.logindiagnosis.model.VerificationResult;
 import com.lin.logindiagnosis.tool.AccountTool;
 import com.lin.logindiagnosis.tool.LoginLogTool;
 import dev.langchain4j.model.chat.ChatModel;
@@ -16,9 +19,7 @@ import java.util.Map;
 // 循环是纯代码（取步→执行→存证→判断→决定继续/暂停/收尾），模型只在“步后判断”处介入一次
 // 遇到人工步就停下等回执——Agent 只读，动手的事留给人，这条边界在这里落地
 @Service
-
 public class TaskExecutor {
-
 
     private final JdbcTemplate jdbcTemplate;
     private final TaskService taskService;
@@ -26,8 +27,9 @@ public class TaskExecutor {
     private final LoginLogTool loginLogTool;
     private final HandbookAgent handbookAgent;
     private final StepJudge stepJudge;
+    private final TaskVerifier verifier;
 
-    // 裁判和计划员一样，用注入的 ChatModel 现场组装
+    // 裁判和验收员都用注入的 ChatModel 现场组装
     public TaskExecutor(JdbcTemplate jdbcTemplate, TaskService taskService,
                         AccountTool accountTool, LoginLogTool loginLogTool,
                         HandbookAgent handbookAgent, ChatModel chatModel) {
@@ -37,6 +39,7 @@ public class TaskExecutor {
         this.loginLogTool = loginLogTool;
         this.handbookAgent = handbookAgent;
         this.stepJudge = AiServices.create(StepJudge.class, chatModel);
+        this.verifier = AiServices.create(TaskVerifier.class, chatModel);
     }
 
     // 执行一个任务：从第一个 PENDING 步开始，一步步往下跑，直到跑完、被裁判叫停、或撞上人工步
@@ -84,12 +87,76 @@ public class TaskExecutor {
             if ("FINISH_EARLY".equals(judgment.getNextAction())) {
                 finishEarly = true;
             }
-
         }
 
         // 计划步全部跑完（或被叫停）：进入验收状态，结论和复查在下一步做
         taskService.updateStatus(taskId, "VERIFYING");
         return taskService.getTaskDetail(taskId);
+    }
+
+    // 恢复一个挂起的任务：人工回执 → 复查验证 → 出结论收尾（没解决就再挂起，循环回到人工关口）
+    public Map<String, Object> resume(long taskId) {
+        Map<String, Object> task = jdbcTemplate.queryForMap(
+                "SELECT * FROM investigation_task WHERE id = ?", taskId);
+        // 只处理正在等人工的任务；其他状态原样返回，不乱动
+        if (!"WAITING_HUMAN".equals(task.get("status"))) {
+            return taskService.getTaskDetail(taskId);
+        }
+        String target = (String) task.get("target_username");
+        String problem = (String) task.get("problem");
+
+        // 1）人工步置 DONE：resume 这个调用本身就是回执
+        jdbcTemplate.update(
+                "UPDATE investigation_step SET status = 'DONE', evidence = '人工已在登录系统侧完成处理（回执）', finding = '人工处理已回执，进入复查' WHERE task_id = ? AND status = 'WAITING_HUMAN'",
+                taskId);
+
+        // 2）进入验收：重新查一次账号状态——这是新证据，不许拿旧证据充数
+        taskService.updateStatus(taskId, "VERIFYING");
+        String freshEvidence = accountTool.queryAccount(target);
+
+        // 3）验收判断：全过程的判断摘要 + 复查新证据，一起交给验收员
+        VerificationResult result = verifier.verify(problem, buildDigest(taskId), freshEvidence);
+
+        // 4）复查本身也是一步，追加进证据链，结论可回放
+        appendStep(taskId, "复查验证", "queryAccount", "确认问题是否已解决",
+                freshEvidence, result.isResolved() ? "复查通过：问题已解决" : "复查未通过：问题仍未解决", "DONE");
+
+        if (result.isResolved()) {
+            // 解决：结论和未完成事项落库，任务收官
+            jdbcTemplate.update(
+                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'CONCLUDED' WHERE id = ?",
+                    result.getConclusion(), result.getOpenItems(), taskId);
+        } else {
+            // 没解决：阶段结论照样落库，再追加一步人工步重新挂起——不许假装办完
+            jdbcTemplate.update(
+                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'WAITING_HUMAN' WHERE id = ?",
+                    result.getConclusion(), result.getOpenItems(), taskId);
+            appendStep(taskId, "复查未通过，请再次人工处理", "HUMAN", "问题解决",
+                    null, result.getOpenItems(), "WAITING_HUMAN");
+        }
+        return taskService.getTaskDetail(taskId);
+    }
+
+    // 汇总一个任务全部已完成步的判断，作为验收背景
+    private String buildDigest(long taskId) {
+        List<Map<String, Object>> steps = jdbcTemplate.queryForList(
+                "SELECT seq, finding FROM investigation_step WHERE task_id = ? AND status = 'DONE' AND finding IS NOT NULL ORDER BY seq",
+                taskId);
+        StringBuilder digest = new StringBuilder();
+        for (Map<String, Object> step : steps) {
+            digest.append("第").append(step.get("seq")).append("步：").append(step.get("finding")).append("；");
+        }
+        return digest.toString();
+    }
+
+    // 追加一步到证据链末尾：序号取当前最大值 +1
+    private void appendStep(long taskId, String action, String toolName, String expected,
+                            String evidence, String finding, String status) {
+        Integer maxSeq = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(MAX(seq), 0) FROM investigation_step WHERE task_id = ?", Integer.class, taskId);
+        jdbcTemplate.update(
+                "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, evidence, finding, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                taskId, maxSeq + 1, action, toolName, expected, evidence, finding, status);
     }
 
     // 工具分发：计划里的 tool_name 字符串 → 真实的工具调用，都复用现有的硬化工具

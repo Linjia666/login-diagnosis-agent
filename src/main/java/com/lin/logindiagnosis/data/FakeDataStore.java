@@ -46,4 +46,14 @@ public class FakeDataStore {
     public List<LoginRecord> findLoginRecords(String username) {
         return loginRecords.getOrDefault(username, new ArrayList<>());
     }
+    // 管理员解锁：模拟运维在登录系统侧的操作——注意这不是 Agent 的能力
+// Agent 全程只读；状态变更发生在登录系统里，Agent 只能在复查时看到新状态
+    public boolean unlockAccount(String username) {
+        Account account = findByUsername(username);
+        if (account == null) {
+            return false;
+        }
+        account.setStatus("NORMAL");
+        return true;
+    }
 }
