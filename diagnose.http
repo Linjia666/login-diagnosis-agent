@@ -24,3 +24,48 @@ Content-Type: application/json
   "sessionId": "test-2",
   "question": "他是输错了几次密码才被锁的？"
 }
+
+### 评测6：lisi，换个说法问
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "eval-6",
+  "question": "lisi登不上系统了，帮我查一下是什么原因"
+}
+
+### 评测7：wangwu，只描述现象不点名故障
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "eval-7",
+  "question": "wangwu反馈登录的时候提示凭证失效，这是怎么回事"
+}
+
+### 评测8：zhaoliu，反问句式
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "eval-8",
+  "question": "zhaoliu是不是密码出问题了？他登录一直失败"
+}
+
+### 评测9：zhangsan，本人坚称登不上，但数据是好的
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "eval-9",
+  "question": "zhangsan说他登录不了，你帮我看看他账号怎么了"
+}
+
+### 评测10：meiyou，正式工单口吻
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{
+  "sessionId": "eval-10",
+  "question": "工单：用户meiyou反映无法登录，请诊断原因"
+}
