@@ -181,3 +181,10 @@ POST http://localhost:8081/api/diagnose
 Content-Type: application/json
 
 { "sessionId": "mail-1", "question": "帮我看看lisi为什么登录失败" }
+
+
+###
+POST http://localhost:8081/api/diagnose
+Content-Type: application/json
+
+{ "sessionId": "obs-1", "question": "帮我看看lisi为什么登录失败"}

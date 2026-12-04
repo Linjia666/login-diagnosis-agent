@@ -22,7 +22,8 @@ import dev.langchain4j.service.AiServices;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
+import com.lin.logindiagnosis.observe.ModelLogListener;
+import java.util.List;
 import java.time.Duration;
 
 // @Configuration：告诉 Spring 这是一个配置类，启动时要读它，
@@ -43,6 +44,7 @@ public class LlmConfig {
                 .modelName("glm-4-flash")
                 .temperature(0.3)
                 .timeout(Duration.ofSeconds(60))
+                .listeners(List.of(new ModelLogListener()))
                 .logRequests(false)
                 .logResponses(false)
                 .build();
