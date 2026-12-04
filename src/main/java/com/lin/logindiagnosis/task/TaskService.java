@@ -1,0 +1,81 @@
+package com.lin.logindiagnosis.task;
+
+import com.lin.logindiagnosis.agent.InvestigationPlanner;
+import com.lin.logindiagnosis.model.InvestigationPlan;
+import com.lin.logindiagnosis.model.PlannedStep;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.service.AiServices;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Service;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+// 排查任务服务：负责任务的创建和计划落库（执行循环在下一步）
+// 设计原则：流程归代码、判断归模型——建任务、存步骤、推进状态是确定流程，代码写死；
+// 只有计划内容是判断，交给模型生成
+@Service
+public class TaskService {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final InvestigationPlanner planner;
+
+    // 计划员在这里用注入进来的 ChatModel 现场组装，不动 LlmConfig 的现有装配
+    public TaskService(JdbcTemplate jdbcTemplate, ChatModel chatModel) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.planner = AiServices.create(InvestigationPlanner.class, chatModel);
+    }
+
+    // 创建任务并生成计划：建任务行 → 让模型定计划 → 计划逐步落库 → 状态推进到 INVESTIGATING
+    public Map<String, Object> createTaskWithPlan(String userId, String targetUsername, String problem) {
+        // 1）先落任务行，拿到自增任务号
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(
+                    "INSERT INTO investigation_task (user_id, target_username, problem, status) VALUES (?, ?, ?, 'CREATED')",
+                    Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, userId);
+            ps.setString(2, targetUsername);
+            ps.setString(3, problem);
+            return ps;
+        }, keyHolder);
+        long taskId = keyHolder.getKey().longValue();
+
+        // 2）状态推进到 PLANNING，让模型定计划
+        updateStatus(taskId, "PLANNING");
+        InvestigationPlan plan = planner.plan(problem, targetUsername);
+
+        // 3）计划逐步落库：序号从 1 开始，全部 PENDING 等执行
+        int seq = 1;
+        for (PlannedStep step : plan.getSteps()) {
+            jdbcTemplate.update(
+                    "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status) VALUES (?, ?, ?, ?, ?, 'PENDING')",
+                    taskId, seq++, step.getAction(), step.getToolName(), step.getExpected());
+        }
+
+        // 4）计划就绪，状态推进到 INVESTIGATING（执行循环下一步来接）
+        updateStatus(taskId, "INVESTIGATING");
+        return getTaskDetail(taskId);
+    }
+
+    // 查任务详情：主表一行 + 步骤全部行，拼成一个结构返回
+    public Map<String, Object> getTaskDetail(long taskId) {
+        Map<String, Object> task = jdbcTemplate.queryForMap(
+                "SELECT * FROM investigation_task WHERE id = ?", taskId);
+        List<Map<String, Object>> steps = jdbcTemplate.queryForList(
+                "SELECT * FROM investigation_step WHERE task_id = ? ORDER BY seq", taskId);
+        Map<String, Object> detail = new LinkedHashMap<>(task);
+        detail.put("steps", steps);
+        return detail;
+    }
+
+    // 更新任务状态：状态机每推进一步都走这里，状态变更只有一个入口
+    public void updateStatus(long taskId, String status) {
+        jdbcTemplate.update("UPDATE investigation_task SET status = ? WHERE id = ?", status, taskId);
+    }
+}

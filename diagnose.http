@@ -241,3 +241,21 @@ POST http://localhost:8081/api/ask
 Content-Type: application/json
 
 {"question": "lisi为什么登录失败", "userId": "bob", "sessionId": "bob-1"}
+
+###
+POST http://localhost:8081/api/tasks
+Content-Type: application/json
+
+{"targetUsername": "lisi", "problem": "帮我排查 lisi 登录失败的问题"}
+
+###
+POST http://localhost:8081/api/tasks/1/execute
+
+###
+POST http://localhost:8081/api/tasks
+Content-Type: application/json
+
+{"targetUsername": "lisi", "problem": "帮我排查 lisi 登录失败的问题"}
+
+###
+POST http://localhost:8081/api/tasks/2/execute
