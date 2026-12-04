@@ -3,10 +3,12 @@ package com.lin.logindiagnosis.config;
 import com.lin.logindiagnosis.agent.DiagnosisAgent;
 import com.lin.logindiagnosis.agent.HandbookAgent;
 import com.lin.logindiagnosis.agent.MemoryExtractor;
+import com.lin.logindiagnosis.agent.SupervisorAgent;
 import com.lin.logindiagnosis.memory.SummarizingChatMemory;
 import com.lin.logindiagnosis.memory.store.JdbcChatMemoryStore;
 import com.lin.logindiagnosis.rag.KeywordContentRetriever;
 import com.lin.logindiagnosis.tool.AccountTool;
+import com.lin.logindiagnosis.tool.AgentTools;
 import com.lin.logindiagnosis.tool.LoginLogTool;
 import com.lin.logindiagnosis.tool.MemoryTool;
 import dev.langchain4j.model.chat.ChatModel;
@@ -130,6 +132,16 @@ public class LlmConfig {
                 .build();
         return AiServices.builder(MemoryExtractor.class)
                 .chatModel(extractorModel)
+                .build();
+    }
+
+    // @Bean：组装主管 Agent
+    // 它手里没有数据源，只有一组“下属工具”——两个专家 Agent 被包装在里面
+    @Bean
+    public SupervisorAgent supervisorAgent(ChatModel chatModel, AgentTools agentTools) {
+        return AiServices.builder(SupervisorAgent.class)
+                .chatModel(chatModel)
+                .tools(agentTools)
                 .build();
     }
 }

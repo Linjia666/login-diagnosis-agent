@@ -201,3 +201,19 @@ Content-Type: application/json
 { "sessionId": "tool-1", "question": "帮我看看zhangsan为什么登录失败" }
 
 
+###=================Supervisor测试==============
+
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{ "question": "lisi为什么登录失败" }
+###
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{ "question": "密码多久会过期" }
+###
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{ "question": "lisi为什么登录失败？按手册规定，账号锁定后应该怎么处理" }
