@@ -1,11 +1,7 @@
 package com.lin.logindiagnosis.memory.Service;
 
-import com.lin.logindiagnosis.agent.DiagnosisAgent;
-import com.lin.logindiagnosis.agent.HandbookAgent;
 import com.lin.logindiagnosis.model.DiagnosisResult;
 import com.lin.logindiagnosis.tool.EmailTool;
-import dev.langchain4j.agent.tool.P;
-import dev.langchain4j.agent.tool.Tool;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -18,12 +14,11 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class DiagnosisPostProcessor {
-    private final DiagnosisPostProcessor postProcessor;
+
     private final MemoryExtractionService memoryExtractionService;
     private final AgentMemoryService agentMemoryService;
     private final EmailTool emailTool;
-    private final DiagnosisAgent diagnosisAgent;
-    private final HandbookAgent handbookAgent;
+
     // 入口：给它用户、问题原文和诊断结果，两件收尾事都办了；任何一件失败都不影响诊断结果返回
     public void process(String userId, String question, DiagnosisResult result) {
         extract(userId, question, result);
@@ -40,16 +35,6 @@ public class DiagnosisPostProcessor {
         } catch (Exception e) {
             System.out.println("提炼环节异常（不影响诊断）：" + e.getMessage());
         }
-    }
-    @Tool("诊断某个账号为什么登录失败：当用户问某人登录不了、登录失败原因时调用")
-    public String diagnoseLogin(@P("要诊断的账号用户名，例如 lisi") String username) {
-        String question = "帮我看看" + username + "为什么登录失败";
-        DiagnosisResult result = diagnosisAgent.diagnose("supervisor-sub", question);
-        // 和直连诊断走同一套收尾：提炼 + 通知——主管这条路以前漏的正是这一步
-        postProcessor.process("user_10001", question, result);
-        return "诊断结论：" + result.getConclusion()
-                + "\n证据：" + result.getEvidence()
-                + "\n处理建议：" + result.getSuggestion();
     }
 
     // 通知编排：诊断结论涉及账号锁定时，从长期记忆取通知邮箱并发邮件
