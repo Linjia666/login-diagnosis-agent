@@ -217,3 +217,9 @@ POST http://localhost:8081/api/ask
 Content-Type: application/json
 
 { "question": "lisi为什么登录失败？按手册规定，账号锁定后应该怎么处理" }
+
+###
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{ "question": "lisi为什么登录失败" }
