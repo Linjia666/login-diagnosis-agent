@@ -9,6 +9,8 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @NoArgsConstructor
 public class DiagnoseRequest {
+    //用户编号
+    private String userId;
 
     // 会话编号：同一个编号共享对话记忆，追问时要带同一个
     private String sessionId;

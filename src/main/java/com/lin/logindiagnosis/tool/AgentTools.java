@@ -2,6 +2,7 @@ package com.lin.logindiagnosis.tool;
 
 import com.lin.logindiagnosis.agent.DiagnosisAgent;
 import com.lin.logindiagnosis.agent.HandbookAgent;
+import com.lin.logindiagnosis.context.RequestContext;
 import com.lin.logindiagnosis.memory.Service.DiagnosisPostProcessor;
 import com.lin.logindiagnosis.model.DiagnosisResult;
 import dev.langchain4j.agent.tool.P;
@@ -21,14 +22,21 @@ public class AgentTools {
     private final DiagnosisPostProcessor postProcessor;
 
     // 诊断专家：主管把用户名给它，它返回拼好的诊断结论
-    // 注意子会话用固定的 supervisor-sub：专家的记忆和用户直连诊断时互不干扰
+    // 身份从请求上下文取（Controller 入口放进去的）：记忆和通知都按这个用户走，不再写死
+    // 子会话由外部会话派生（会话号 + "-sub"）：不同用户的子诊断记忆互不干扰，没传会话号才回退到共享的 supervisor-sub
     // 诊断完要走和直连诊断同一套收尾（提炼 + 通知），否则两个入口行为不一致
     @Tool("诊断某个账号为什么登录失败：当用户问某人登录不了、登录失败原因时调用")
     public String diagnoseLogin(@P("要诊断的账号用户名，例如 lisi") String username) {
         String question = "帮我看看" + username + "为什么登录失败";
-        DiagnosisResult result = diagnosisAgent.diagnose("supervisor-sub", question);
+        // 当前请求的用户编号（没设置过就回默认用户）
+        String userId = RequestContext.userId();
+        // 子会话编号：有外部会话号就派生，没有就用共享兜底
+        String sessionId = RequestContext.sessionId();
+        String subSession = (sessionId == null || sessionId.isBlank())
+                ? "supervisor-sub" : sessionId + "-sub";
+        DiagnosisResult result = diagnosisAgent.diagnose(subSession, question);
         // 收尾：提炼进长期记忆 + 结论涉及锁定就发通知邮件（和 /api/diagnose 共用同一份后处理）
-        postProcessor.process("user_10001", question, result);
+        postProcessor.process(userId, question, result);
         return "诊断结论：" + result.getConclusion()
                 + "\n证据：" + result.getEvidence()
                 + "\n处理建议：" + result.getSuggestion();

@@ -223,3 +223,21 @@ POST http://localhost:8081/api/ask
 Content-Type: application/json
 
 { "question": "lisi为什么登录失败" }
+
+###
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"question": "lisi为什么登录失败", "userId": "bob", "sessionId": "bob-1"}
+
+###
+POST http://localhost:8081/api/memory
+Content-Type: application/json
+
+{"userId": "bob", "agentId": "login_diagnosis_agent", "type": "preference", "key": "notify_email", "value": "cn3135198648@qq.com", "description": "通知邮箱", "sourceType": "user_explicit"}
+
+###
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"question": "lisi为什么登录失败", "userId": "bob", "sessionId": "bob-1"}

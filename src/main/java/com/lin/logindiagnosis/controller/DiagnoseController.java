@@ -1,6 +1,7 @@
 package com.lin.logindiagnosis.controller;
 
 import com.lin.logindiagnosis.agent.DiagnosisAgent;
+import com.lin.logindiagnosis.context.RequestContext;
 import com.lin.logindiagnosis.memory.Service.DiagnosisPostProcessor;
 import com.lin.logindiagnosis.model.DiagnoseRequest;
 import com.lin.logindiagnosis.model.DiagnosisResult;
@@ -25,8 +26,13 @@ public class DiagnoseController {
     public DiagnosisResult diagnose(@RequestBody DiagnoseRequest request) {
         // 把会话编号和问题一起交给 Agent：编号决定用哪份记忆，问题是这轮要答的内容
         DiagnosisResult result = diagnosisAgent.diagnose(request.getSessionId(), request.getQuestion());
+        // 身份从请求里取：没传就用默认用户，老客户端行为不变；记忆和通知都按这个身份走
+        String userId = (request.getUserId() == null || request.getUserId().isBlank())
+                ? RequestContext.DEFAULT_USER_ID : request.getUserId();
+        postProcessor.process(userId, request.getQuestion(), result);
         // 收尾（提炼 + 通知）交给共享的后处理服务，和主管入口走同一套
-        postProcessor.process("user_10001", request.getQuestion(), result);
+        postProcessor.process(userId, request.getQuestion(), result);
+
         return result;
     }
 
