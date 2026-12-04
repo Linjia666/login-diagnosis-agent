@@ -1,8 +1,10 @@
 package com.lin.logindiagnosis.agent;
 
 import com.lin.logindiagnosis.model.DiagnosisResult;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 
 // 诊断 Agent 的接口：你只声明“它能做什么”，具体实现由 LangChain4j 自动生成
@@ -27,4 +29,7 @@ public interface DiagnosisAgent {
     // 换个编号就是一段全新对话，互不干扰
     // 返回值是 DiagnosisResult：框架会把模型回的 JSON 解析成这个对象
     DiagnosisResult diagnose(@MemoryId String sessionId, @UserMessage String question);
+    // 流式版诊断：返回 TokenStream 而不是完整结果
+    // 框架会把模型生成的内容分成小段，通过回调一段段推给调用方
+    TokenStream diagnoseStream(@MemoryId String sessionId, @UserMessage String question);
 }

@@ -3,8 +3,12 @@ package com.lin.logindiagnosis.controller;
 import com.lin.logindiagnosis.agent.DiagnosisAgent;
 import com.lin.logindiagnosis.model.DiagnoseRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import com.lin.logindiagnosis.model.DiagnosisResult;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
 
 // 正式的诊断接口：接收一句问题，返回 Agent 的诊断报告
 @RestController
@@ -20,6 +24,28 @@ public class DiagnoseController {
         // 把会话编号和问题一起交给 Agent：编号决定用哪份记忆，问题是这轮要答的内容
         return diagnosisAgent.diagnose(request.getSessionId(), request.getQuestion());
     }
-
+    // 流式诊断接口：模型生成一段就往浏览器推一段，用户能看到“打字机”效果
+    // produces 指定返回的是 SSE（服务器推送事件）格式，这是流式文本的标准协议
+    @GetMapping(value = "/api/diagnose/stream", produces = "text/event-stream;charset=UTF-8")
+    public SseEmitter diagnoseStream(@RequestParam String sessionId, @RequestParam String question) {
+        // SseEmitter 是 Spring 提供的“保持连接、多次推送”的工具，120 秒超时
+        SseEmitter emitter = new SseEmitter(120_000L);
+        diagnosisAgent.diagnoseStream(sessionId, question)
+                // 每生成一小段文本就立刻通过 emitter 推给浏览器
+                .onPartialResponse(partial -> {
+                    try {
+                        emitter.send(partial);
+                    } catch (IOException e) {
+                        emitter.completeWithError(e);
+                    }
+                })
+                // 全部生成完，关闭连接
+                .onCompleteResponse(response -> emitter.complete())
+                // 出错时把异常交出去，别让连接悬着
+                .onError(emitter::completeWithError)
+                // 启动流式调用——忘了这句，什么都不会发生
+                .start();
+        return emitter;
+    }
 
 }
