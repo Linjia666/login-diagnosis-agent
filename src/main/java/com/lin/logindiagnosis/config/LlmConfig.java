@@ -1,18 +1,24 @@
 package com.lin.logindiagnosis.config;
-
+import java.util.List;
 import com.lin.logindiagnosis.agent.DiagnosisAgent;
+import com.lin.logindiagnosis.agent.HandbookAgent;
+import com.lin.logindiagnosis.rag.KeywordContentRetriever;
 import com.lin.logindiagnosis.tool.AccountTool;
 import com.lin.logindiagnosis.tool.LoginLogTool;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
+import dev.langchain4j.rag.DefaultRetrievalAugmentor;
+import dev.langchain4j.rag.content.aggregator.DefaultContentAggregator;
+import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.service.AiServices;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
 import java.time.Duration;
 
 // @Configuration：告诉 Spring 这是一个配置类，启动时要读它，
@@ -64,6 +70,38 @@ public class LlmConfig {
                 .tools(accountTool, loginLogTool)        // 工具：查账号、查日志
                 // 记忆仓库：按 sessionId 分开存，每个会话最多记最近 10 条
                 .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
+                .build();
+    }
+
+    // @Bean：向量模型（Embedding 模型），和聊天模型是两个不同的模型
+// 它的工作是把一段文字变成一串数字（向量），文字意思越接近，向量距离越近
+// RAG 靠它把“用户的问题”和“手册的段落”按语义匹配起来，而不是按关键词硬碰
+    @Bean
+    public EmbeddingModel embeddingModel() {
+        return OpenAiEmbeddingModel.builder()
+                .apiKey(apiKey)                 // 还是智谱的 Key
+                .baseUrl("https://open.bigmodel.cn/api/paas/v4")  // 同一个兼容接口地址
+                .modelName("embedding-3")       // 智谱的向量模型，和 glm-4-flash 分工不同
+                .timeout(Duration.ofSeconds(60))
+                .build();
+    }
+
+    // @Bean：组装手册问答 Agent（混合检索版）
+// 两路检索器各搜各的，结果经聚合器按排名融合后再注入提示词
+    @Bean
+    public HandbookAgent handbookAgent(ChatModel chatModel,
+                                       ContentRetriever contentRetriever,
+                                       KeywordContentRetriever keywordContentRetriever) {
+        return AiServices.builder(HandbookAgent.class)
+                .chatModel(chatModel)
+                .retrievalAugmentor(DefaultRetrievalAugmentor.builder()
+                        // 两路检索器：向量路管语义，关键词路管代号这类精确词
+                        .contentRetriever(contentRetriever)
+                        .contentRetriever(keywordContentRetriever)
+                        // 聚合器：一路时可以不配，两路时必须配，它负责把两份结果融合成一份
+                        // 默认用排名融合（RRF）：一段在两路里排名都靠前，最终就排最前
+                        .contentAggregator(new DefaultContentAggregator())
+                        .build())
                 .build();
     }
 }
