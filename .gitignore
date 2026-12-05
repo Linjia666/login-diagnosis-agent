@@ -24,7 +24,7 @@ target/
 /nbbuild/
 /dist/
 /nbdist/
-/.nb-gradle/
+.nb-gradle/
 build/
 !**/src/main/**/build/
 !**/src/test/**/build/
@@ -32,3 +32,16 @@ build/
 ### VS Code ###
 .vscode/
 .env
+
+# 本地环境配置和密钥
+application-local.yml
+application-secret.properties
+
+# 本地数据库和日志
+data/
+logs/
+*.log
+
+# 系统文件
+.DS_Store
+Thumbs.db
