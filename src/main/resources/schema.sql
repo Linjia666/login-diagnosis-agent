@@ -34,3 +34,31 @@ CREATE TABLE IF NOT EXISTS agent_memory (
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     KEY idx_lookup (tenant_id, user_id, agent_id, content_key, status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 排查任务主表：一条 = 一个排查任务，status 是状态机的当前状态，结论和未完成事项在收尾时回填
+CREATE TABLE IF NOT EXISTS investigation_task (
+                                                  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                                  user_id VARCHAR(50) NOT NULL COMMENT '发起排查的用户id',
+    target_username VARCHAR(100) NOT NULL COMMENT '被排查的登录账号',
+    problem VARCHAR(500) COMMENT '用户描述的问题',
+    status VARCHAR(30) NOT NULL COMMENT 'CREATED/PLANNING/INVESTIGATING/WAITING_HUMAN/VERIFYING/CONCLUDED',
+    conclusion TEXT COMMENT '核查后的最终结论',
+    open_items TEXT COMMENT '未完成事项，无则填无',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 排查步骤表：任务的证据链，一条 = 计划中的一步，evidence/finding 在执行后回填
+CREATE TABLE IF NOT EXISTS investigation_step (
+                                                  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                                  task_id BIGINT NOT NULL COMMENT '所属任务id',
+                                                  seq INT NOT NULL COMMENT '第几步，从1开始',
+                                                  action VARCHAR(500) COMMENT '这一步要做什么',
+    tool_name VARCHAR(50) COMMENT '用哪个工具：queryAccount/queryLoginRecords/askHandbook/HUMAN',
+    expected VARCHAR(500) COMMENT '预期看到什么',
+    evidence TEXT COMMENT '实际取到的证据',
+    finding TEXT COMMENT '本步的判断结论',
+    status VARCHAR(30) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/DONE/SKIPPED/WAITING_HUMAN',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_task_seq (task_id, seq)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
