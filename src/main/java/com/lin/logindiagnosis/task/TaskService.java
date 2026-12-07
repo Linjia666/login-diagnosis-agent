@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,5 +78,22 @@ public class TaskService {
     // 更新任务状态：状态机每推进一步都走这里，状态变更只有一个入口
     public void updateStatus(long taskId, String status) {
         jdbcTemplate.update("UPDATE investigation_task SET status = ? WHERE id = ?", status, taskId);
+    }
+    // 查任务列表：工作台视图，只要主表行、不要步骤明细（明细走详情接口）
+    // 用户和状态都是可选过滤：传了才拼进 WHERE，都不传就是查全部
+    // 按 id 倒序——最新提的单排最前面，符合工作台翻单的习惯
+    public List<Map<String, Object>> listTasks(String userId, String status) {
+        StringBuilder sql = new StringBuilder("SELECT * FROM investigation_task WHERE 1 = 1");
+        List<Object> params = new ArrayList<>();
+        if (userId != null && !userId.isBlank()) {
+            sql.append(" AND user_id = ?");
+            params.add(userId);
+        }
+        if (status != null && !status.isBlank()) {
+            sql.append(" AND status = ?");
+            params.add(status);
+        }
+        sql.append(" ORDER BY id DESC");
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
     }
 }

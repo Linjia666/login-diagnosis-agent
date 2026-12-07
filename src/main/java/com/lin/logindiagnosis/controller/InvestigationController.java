@@ -5,13 +5,9 @@ import com.lin.logindiagnosis.task.TaskExecutor;
 import com.lin.logindiagnosis.task.TaskService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 // 排查任务入口：提单（创建任务+生成计划）、执行任务、查任务详情
@@ -57,5 +53,12 @@ public class InvestigationController {
     @PostMapping("/{id}/resume")
     public Map<String, Object> resume(@PathVariable long id) {
         return taskExecutor.resume(id);
+    }
+
+    // 列表：工作台按用户/状态翻任务，只回主表行；要看某单的证据链走详情接口
+    @GetMapping
+    public List<Map<String, Object>> list(@RequestParam(required = false) String userId,
+                                          @RequestParam(required = false) String status) {
+        return taskService.listTasks(userId, status);
     }
 }
