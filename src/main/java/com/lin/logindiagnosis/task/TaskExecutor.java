@@ -42,12 +42,15 @@ public class TaskExecutor {
         this.verifier = AiServices.create(TaskVerifier.class, chatModel);
     }
 
-    // 执行一个任务：从第一个 PENDING 步开始，一步步往下跑，直到跑完、被裁判叫停、或撞上人工步
+    // 执行一个任务：一轮一步，每轮从库里取下一个 PENDING 步，直到取完、被裁判叫停、或撞上人工步
+// 每轮现取而不是开局全载入：计划中途被插入/替换/重规划的步，下一轮就能被拾取（Agent Loop 的地基）
     public Map<String, Object> execute(long taskId) {
         Map<String, Object> task = jdbcTemplate.queryForMap(
                 "SELECT * FROM investigation_task WHERE id = ?", taskId);
         String target = (String) task.get("target_username");
-        List<Map<String, Object>> steps = jdbcTemplate.queryForList(
+
+        // 契约按开局时的计划快照立约（允许工具集以开局为准，执行期不扩）
+        List<Map<String, Object>> planSnapshot = jdbcTemplate.queryForList(
                 "SELECT * FROM investigation_step WHERE task_id = ? AND status = 'PENDING' ORDER BY seq", taskId);
 
         // 已完成步的判断摘要：给手册步当背景，让它查得更准
@@ -57,10 +60,17 @@ public class TaskExecutor {
         boolean finishEarly = false;
 
         // 开跑先立约：契约从任务和计划生成，预算计数器就位，之后每步工具调用先过 Guard
-        TaskContract contract = TaskContract.fromTask(task, steps);
+        TaskContract contract = TaskContract.fromTask(task, planSnapshot);
         ExecutionBudget budget = new ExecutionBudget(contract);
 
-        for (Map<String, Object> step : steps) {
+        while (true) {
+            // 取下一个待执行步：没有 PENDING 步了就收尾
+            List<Map<String, Object>> next = jdbcTemplate.queryForList(
+                    "SELECT * FROM investigation_step WHERE task_id = ? AND status = 'PENDING' ORDER BY seq LIMIT 1", taskId);
+            if (next.isEmpty()) {
+                break;
+            }
+            Map<String, Object> step = next.get(0);
             long stepId = ((Number) step.get("id")).longValue();
             String toolName = (String) step.get("tool_name");
             String action = (String) step.get("action");
@@ -100,6 +110,7 @@ public class TaskExecutor {
             // 放行：记一笔工具预算，再经 Registry 真正调用
             budget.consumeToolCall();
             String evidence = toolRegistry.execute(toolName, new ToolCallContext(taskId, stepId, target, action, digest.toString()));
+
             // 步后判断：裁判也吃模型预算，记完账再调；模型看证据给判断和决策，证据与判断一起落库（证据链的一环）
             budget.consumeModelCall();
             StepJudgment judgment = stepJudge.judge(action, expected, evidence);
