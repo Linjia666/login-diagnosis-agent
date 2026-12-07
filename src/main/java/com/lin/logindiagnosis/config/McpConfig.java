@@ -26,7 +26,8 @@ public class McpConfig {
                 .command(List.of("java", "-jar", serverJar))
                 .logEvents(true)   // 把协议往来打进日志，排障时能看到每次调用的原文
                 .build();
-        return DefaultMcpClient.builder()
+        // 注意：1.1.0-beta7 的 DefaultMcpClient 没有静态 builder()，只能 new 一个 Builder
+        return new DefaultMcpClient.Builder()
                 .key("login-server")
                 .transport(transport)
                 .build();
