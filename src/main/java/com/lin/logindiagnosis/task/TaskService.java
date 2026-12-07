@@ -87,6 +87,9 @@ public class TaskService {
                 "SELECT * FROM investigation_step WHERE task_id = ? ORDER BY seq", taskId);
         Map<String, Object> detail = new LinkedHashMap<>(task);
         detail.put("steps", steps);
+        List<Map<String, Object>> audits = jdbcTemplate.queryForList(
+                "SELECT * FROM tool_audit WHERE task_id = ? ORDER BY id", taskId);
+        detail.put("tool_calls", audits);
         return detail;
     }
 

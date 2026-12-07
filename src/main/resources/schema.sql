@@ -80,3 +80,17 @@ CREATE TABLE IF NOT EXISTS email_log (
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_dedup (user_id, recipient, status, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+CREATE TABLE IF NOT EXISTS tool_audit (
+                                          id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                          task_id     BIGINT       COMMENT '所属任务',
+                                          step_id     BIGINT       COMMENT '所属步骤；resume 复查这类非步骤调用为空',
+                                          tool_name   VARCHAR(64)  NOT NULL COMMENT '工具名',
+    target      VARCHAR(64)  COMMENT '入参摘要：目标账号（不存全文）',
+    status      VARCHAR(16)  NOT NULL COMMENT 'OK / TIMEOUT / ERROR / UNKNOWN',
+    duration_ms BIGINT       COMMENT '耗时毫秒',
+    output_size INT          COMMENT '出参长度（字符数）；全文在步骤证据里，这里只记大小',
+    error       VARCHAR(255) COMMENT 'ERROR 时的异常信息',
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) COMMENT '工具调用审计：经 Registry 的每次调用落一行';

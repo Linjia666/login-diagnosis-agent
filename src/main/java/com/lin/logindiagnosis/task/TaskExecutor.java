@@ -99,8 +99,7 @@ public class TaskExecutor {
 
             // 放行：记一笔工具预算，再经 Registry 真正调用
             budget.consumeToolCall();
-            String evidence = toolRegistry.execute(toolName, new ToolCallContext(target, action, digest.toString()));
-
+            String evidence = toolRegistry.execute(toolName, new ToolCallContext(taskId, stepId, target, action, digest.toString()));
             // 步后判断：裁判也吃模型预算，记完账再调；模型看证据给判断和决策，证据与判断一起落库（证据链的一环）
             budget.consumeModelCall();
             StepJudgment judgment = stepJudge.judge(action, expected, evidence);
@@ -136,9 +135,7 @@ public class TaskExecutor {
 
         // 2）进入验收：重新查一次账号状态——这是新证据，不许拿旧证据充数；同样经 Registry 调用
         taskService.updateStatus(taskId, "VERIFYING");
-        String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.ofTarget(target));
-
-        // 3）验收判断：全过程的判断摘要 + 复查新证据，一起交给验收员
+        String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.forTask(taskId, target));        // 3）验收判断：全过程的判断摘要 + 复查新证据，一起交给验收员
         VerificationResult result = verifier.verify(problem, buildDigest(taskId), freshEvidence);
 
         // 4）复查本身也是一步，追加进证据链，结论可回放
