@@ -37,3 +37,7 @@ services:
 
 volumes:
   mysql-data:
+
+LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
