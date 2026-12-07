@@ -9,7 +9,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
-
+import com.lin.logindiagnosis.playbook.PlaybookMatch;
+import com.lin.logindiagnosis.playbook.PlaybookSelector;
+import java.util.Optional;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -22,15 +24,17 @@ import java.util.Map;
 // 只有计划内容是判断，交给模型生成
 @Service
 public class TaskService {
-
     private final JdbcTemplate jdbcTemplate;
     private final InvestigationPlanner planner;
+    private final PlaybookSelector playbookSelector;
 
-    // 计划员在这里用注入进来的 ChatModel 现场组装，不动 LlmConfig 的现有装配
-    public TaskService(JdbcTemplate jdbcTemplate, ChatModel chatModel) {
+
+    public TaskService(JdbcTemplate jdbcTemplate, ChatModel chatModel, PlaybookSelector playbookSelector) {
         this.jdbcTemplate = jdbcTemplate;
         this.planner = AiServices.create(InvestigationPlanner.class, chatModel);
+        this.playbookSelector = playbookSelector;
     }
+
 
     // 创建任务并生成计划：建任务行 → 让模型定计划 → 计划逐步落库 → 状态推进到 INVESTIGATING
     public Map<String, Object> createTaskWithPlan(String userId, String targetUsername, String problem) {
@@ -47,9 +51,20 @@ public class TaskService {
         }, keyHolder);
         long taskId = keyHolder.getKey().longValue();
 
-        // 2）状态推进到 PLANNING，让模型定计划
+        // 2）状态推进到 PLANNING，先选剧本：证据初筛命中就用剧本计划（零模型调用），
+// 没命中才回退到计划员自由计划；计划来源随手落库，事后可追溯
         updateStatus(taskId, "PLANNING");
-        InvestigationPlan plan = planner.plan(problem, targetUsername);
+        Optional<PlaybookMatch> match = playbookSelector.select(targetUsername);
+        InvestigationPlan plan;
+        String planSource;
+        if (match.isPresent()) {
+            plan = match.get().plan();
+            planSource = "PLAYBOOK:" + match.get().playbookId();
+        } else {
+            plan = planner.plan(problem, targetUsername);
+            planSource = "LLM_FREE";
+        }
+        jdbcTemplate.update("UPDATE investigation_task SET plan_source = ? WHERE id = ?", planSource, taskId);
 
         // 3）计划逐步落库：序号从 1 开始，全部 PENDING 等执行
         int seq = 1;
