@@ -251,20 +251,10 @@ Content-Type: application/json
 ###
 POST http://localhost:8081/api/tasks/1/execute
 
-###
-POST http://localhost:8081/api/tasks
-Content-Type: application/json
-
-{"targetUsername": "lisi", "problem": "帮我排查 lisi 登录失败的问题"}
 
 ###
 POST http://localhost:8081/api/tasks/2/execute
 
-###
-POST http://localhost:8081/api/tasks
-Content-Type: application/json
-
-{"targetUsername": "lisi", "problem": "帮我排查 lisi 登录失败的问题"}
 
 ###
 POST http://localhost:8081/api/tasks/3/execute
@@ -274,3 +264,47 @@ POST http://localhost:8081/api/admin/unlock?username=lisi
 
 ###
 POST http://localhost:8081/api/tasks/3/resume
+
+
+### 第1轮：建立上下文
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"sessionId": "sup-test-1", "question": "lisi 为什么登录失败？"}
+
+###
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"sessionId": "sup-test-1", "question": "sessionId 的 lisi 问题"}
+
+### 第2轮：指代消解——"他"必须被认出是 lisi
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"sessionId": "sup-test-1", "question": "隔离轮的结论是账号不存在，不是 lisi 的锁定"}
+
+### 隔离对照：换个会话问同一句——应该不知道"他"是谁
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"sessionId": "sup-test-2", "question": "那他要等多久才能自动解锁？"}
+
+### 第4轮（重启应用之后再发）：回忆测试
+POST http://localhost:8081/api/ask
+Content-Type: application/json
+
+{"sessionId": "sup-test-1", "question": "刚才那个账号是什么问题来着？"}
+
+
+### 全部任务
+GET http://localhost:8081/api/tasks
+
+### 按状态过滤：应该只回 WAITING_HUMAN 那一张
+GET http://localhost:8081/api/tasks?status=WAITING_HUMAN
+
+### 按用户过滤
+GET http://localhost:8081/api/tasks?userId=user_10001
+
+### 查无此人：应该回空数组 []
+GET http://localhost:8081/api/tasks?userId=nobody

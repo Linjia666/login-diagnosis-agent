@@ -7,7 +7,7 @@ import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
-
+import com.lin.logindiagnosis.observe.TracingChatModelListener;
 import java.util.stream.Collectors;
 
 // 模型调用监听器（摘要版）：每次调用打一行人话——消息数、工具、token、耗时、结束原因
@@ -47,4 +47,5 @@ public class ModelLogListener implements ChatModelListener {
     public void onError(ChatModelErrorContext errorContext) {
         System.out.println("" + errorContext.error());
     }
+
 }
