@@ -62,3 +62,20 @@ CREATE TABLE IF NOT EXISTS investigation_step (
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_task_seq (task_id, seq)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+
+
+
+-- 邮件发送日志表：通知邮件每发一封（或跳过一次）落一行，既是审计记录，也是防重复发送的依据
+CREATE TABLE IF NOT EXISTS email_log (
+                                         id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                         user_id VARCHAR(50) NOT NULL COMMENT '触发通知的用户id',
+    recipient VARCHAR(200) NOT NULL COMMENT '收件人邮箱',
+    subject VARCHAR(200) COMMENT '邮件标题',
+    conclusion_excerpt VARCHAR(500) COMMENT '触发通知的诊断结论摘要，便于事后对账',
+    status VARCHAR(30) NOT NULL COMMENT 'SENT已发送 / FAILED发送失败 / SKIPPED_DUPLICATE防重跳过',
+    detail VARCHAR(500) COMMENT '发送结果原文或跳过原因',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_dedup (user_id, recipient, status, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

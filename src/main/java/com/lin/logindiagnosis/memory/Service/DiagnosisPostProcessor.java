@@ -18,6 +18,10 @@ public class DiagnosisPostProcessor {
     private final MemoryExtractionService memoryExtractionService;
     private final AgentMemoryService agentMemoryService;
     private final EmailTool emailTool;
+    private final EmailLogService emailLogService;
+
+    // 防重窗口（分钟）：窗口内同一用户同一邮箱只发一封锁定通知，重复触发只记账不重发
+    private static final int DEDUP_WINDOW_MINUTES = 30;
 
     // 入口：给它用户、问题原文和诊断结果，两件收尾事都办了；任何一件失败都不影响诊断结果返回
     public void process(String userId, String question, DiagnosisResult result) {
@@ -38,7 +42,8 @@ public class DiagnosisPostProcessor {
     }
 
     // 通知编排：诊断结论涉及账号锁定时，从长期记忆取通知邮箱并发邮件
-    // 取不到邮箱就跳过；发送失败只打日志，绝不让通知问题拖垮诊断主流程
+    // 取不到邮箱就跳过；发送前先查发送日志防重；发与不发、成与败都落一行 email_log
+    // 发送失败只打日志，绝不让通知问题拖垮诊断主流程
     private void notifyIfNeeded(String userId, DiagnosisResult result) {
         try {
             if (result.getConclusion() == null || !result.getConclusion().contains("锁定")) {
@@ -53,11 +58,22 @@ public class DiagnosisPostProcessor {
             }
             // Map 按列名取值：content_value 就是存的邮箱地址
             String email = String.valueOf(rows.get(0).get("content_value"));
+            String subject = "账号锁定通知";
+            // 防重：窗口内已成功发过就不再发，只记一行 SKIPPED_DUPLICATE 留痕
+            if (emailLogService.hasSentRecently(userId, email, DEDUP_WINDOW_MINUTES)) {
+                emailLogService.record(userId, email, subject, result.getConclusion(),
+                        "SKIPPED_DUPLICATE", DEDUP_WINDOW_MINUTES + "分钟内已发送过锁定通知，跳过重复发送");
+                System.out.println("通知防重：窗口内已发送过，跳过本次通知");
+                return;
+            }
             String sendResult = emailTool.sendNotificationEmail(email,
-                    "账号锁定通知",
+                    subject,
                     "诊断结论：" + result.getConclusion()
                             + "\n证据：" + result.getEvidence()
                             + "\n处理建议：" + result.getSuggestion());
+            // EmailTool 不抛异常、成败都在返回串里：以"邮件已发送"开头才是真的发成功了
+            String status = sendResult != null && sendResult.startsWith("邮件已发送") ? "SENT" : "FAILED";
+            emailLogService.record(userId, email, subject, result.getConclusion(), status, sendResult);
             System.out.println("通知发送结果：" + sendResult);
         } catch (Exception e) {
             System.out.println("通知环节异常（不影响诊断）：" + e.getMessage());
