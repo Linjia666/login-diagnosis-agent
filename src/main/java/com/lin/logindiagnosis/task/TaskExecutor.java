@@ -1,12 +1,15 @@
 package com.lin.logindiagnosis.task;
 
-import com.lin.logindiagnosis.agent.HandbookAgent;
 import com.lin.logindiagnosis.agent.StepJudge;
 import com.lin.logindiagnosis.agent.TaskVerifier;
 import com.lin.logindiagnosis.model.StepJudgment;
 import com.lin.logindiagnosis.model.VerificationResult;
-import com.lin.logindiagnosis.tool.AccountTool;
-import com.lin.logindiagnosis.tool.LoginLogTool;
+import com.lin.logindiagnosis.runtime.ExecutionBudget;
+import com.lin.logindiagnosis.runtime.GuardResult;
+import com.lin.logindiagnosis.runtime.PolicyGuard;
+import com.lin.logindiagnosis.runtime.TaskContract;
+import com.lin.logindiagnosis.runtime.ToolCallContext;
+import com.lin.logindiagnosis.runtime.ToolRegistry;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,28 +19,25 @@ import java.util.List;
 import java.util.Map;
 
 // 任务执行器：按计划逐步执行排查任务，这就是整个闭环的循环本体
-// 循环是纯代码（取步→执行→存证→判断→决定继续/暂停/收尾），模型只在“步后判断”处介入一次
+// 循环是纯代码（取步→过守卫→经 Registry 执行→存证→判断→决定继续/暂停/收尾），模型只在“步后判断”处介入一次
 // 遇到人工步就停下等回执——Agent 只读，动手的事留给人，这条边界在这里落地
 @Service
 public class TaskExecutor {
 
     private final JdbcTemplate jdbcTemplate;
     private final TaskService taskService;
-    private final AccountTool accountTool;
-    private final LoginLogTool loginLogTool;
-    private final HandbookAgent handbookAgent;
+    private final ToolRegistry toolRegistry;
+    private final PolicyGuard policyGuard;
     private final StepJudge stepJudge;
     private final TaskVerifier verifier;
 
-    // 裁判和验收员都用注入的 ChatModel 现场组装
+    // 裁判和验收员都用注入的 ChatModel 现场组装；工具一律走 Registry，调用前先过 Guard
     public TaskExecutor(JdbcTemplate jdbcTemplate, TaskService taskService,
-                        AccountTool accountTool, LoginLogTool loginLogTool,
-                        HandbookAgent handbookAgent, ChatModel chatModel) {
+                        ToolRegistry toolRegistry, PolicyGuard policyGuard, ChatModel chatModel) {
         this.jdbcTemplate = jdbcTemplate;
         this.taskService = taskService;
-        this.accountTool = accountTool;
-        this.loginLogTool = loginLogTool;
-        this.handbookAgent = handbookAgent;
+        this.toolRegistry = toolRegistry;
+        this.policyGuard = policyGuard;
         this.stepJudge = AiServices.create(StepJudge.class, chatModel);
         this.verifier = AiServices.create(TaskVerifier.class, chatModel);
     }
@@ -55,6 +55,10 @@ public class TaskExecutor {
 
         // 裁判叫停标记：一旦置位，后续工具步跳过，但人工步不跳——处理关口永远留给人
         boolean finishEarly = false;
+
+        // 开跑先立约：契约从任务和计划生成，预算计数器就位，之后每步工具调用先过 Guard
+        TaskContract contract = TaskContract.fromTask(task, steps);
+        ExecutionBudget budget = new ExecutionBudget(contract);
 
         for (Map<String, Object> step : steps) {
             long stepId = ((Number) step.get("id")).longValue();
@@ -75,10 +79,30 @@ public class TaskExecutor {
                 return taskService.getTaskDetail(taskId);
             }
 
-            // 工具步：按 tool_name 分发到现有的工具/专家，拿到原始证据
-            String evidence = dispatch(toolName, target, action, digest.toString());
+            // 模型预算可能已在上一轮裁判后耗尽：先查，耗尽就停任务
+            if (budget.modelCallsExhausted()) {
+                taskService.updateStatus(taskId, "BUDGET_EXCEEDED");
+                return taskService.getTaskDetail(taskId);
+            }
 
-            // 步后判断：模型看证据给判断和决策，证据与判断一起落库（证据链的一环）
+            // 过守卫：未登记/越权 → 本步 DENIED 留痕、任务继续；预算耗尽 → 停整个任务
+            GuardResult guard = policyGuard.check(contract, budget, toolName);
+            if (!guard.allowed()) {
+                if (guard.stopTask()) {
+                    taskService.updateStatus(taskId, "BUDGET_EXCEEDED");
+                    return taskService.getTaskDetail(taskId);
+                }
+                updateStep(stepId, "DENIED", null, "被 Policy Guard 拒绝：" + guard.reason());
+                digest.append("第").append(step.get("seq")).append("步：工具调用被拒绝（").append(guard.reason()).append("）；");
+                continue;
+            }
+
+            // 放行：记一笔工具预算，再经 Registry 真正调用
+            budget.consumeToolCall();
+            String evidence = toolRegistry.execute(toolName, new ToolCallContext(target, action, digest.toString()));
+
+            // 步后判断：裁判也吃模型预算，记完账再调；模型看证据给判断和决策，证据与判断一起落库（证据链的一环）
+            budget.consumeModelCall();
             StepJudgment judgment = stepJudge.judge(action, expected, evidence);
             updateStep(stepId, "DONE", evidence, judgment.getFinding());
             digest.append("第").append(step.get("seq")).append("步：").append(judgment.getFinding()).append("；");
@@ -110,9 +134,9 @@ public class TaskExecutor {
                 "UPDATE investigation_step SET status = 'DONE', evidence = '人工已在登录系统侧完成处理（回执）', finding = '人工处理已回执，进入复查' WHERE task_id = ? AND status = 'WAITING_HUMAN'",
                 taskId);
 
-        // 2）进入验收：重新查一次账号状态——这是新证据，不许拿旧证据充数
+        // 2）进入验收：重新查一次账号状态——这是新证据，不许拿旧证据充数；同样经 Registry 调用
         taskService.updateStatus(taskId, "VERIFYING");
-        String freshEvidence = accountTool.queryAccount(target);
+        String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.ofTarget(target));
 
         // 3）验收判断：全过程的判断摘要 + 复查新证据，一起交给验收员
         VerificationResult result = verifier.verify(problem, buildDigest(taskId), freshEvidence);
@@ -157,18 +181,6 @@ public class TaskExecutor {
         jdbcTemplate.update(
                 "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, evidence, finding, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 taskId, maxSeq + 1, action, toolName, expected, evidence, finding, status);
-    }
-
-    // 工具分发：计划里的 tool_name 字符串 → 真实的工具调用，都复用现有的硬化工具
-    private String dispatch(String toolName, String target, String action, String digest) {
-        return switch (toolName) {
-            case "queryAccount" -> accountTool.queryAccount(target);
-            case "queryLoginRecords" -> loginLogTool.queryLoginRecords(target);
-            // 手册步的问题 = 步骤动作 + 已收集的证据摘要，让检索带着上下文去查
-            case "askHandbook" -> handbookAgent.ask(action + "（正在排查账号 " + target
-                    + " 的登录失败，已确认的事实：" + digest + "）");
-            default -> "未知工具：" + toolName + "（本步无证据）";
-        };
     }
 
     // 更新一步的执行结果：状态、证据、判断一次写清
