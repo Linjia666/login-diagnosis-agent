@@ -21,7 +21,11 @@ public class SupervisorController {
         // userId/sessionId 都可选，不传就走默认值，老请求行为不变
         RequestContext.set(request.getUserId(), request.getSessionId());
         try {
-            return supervisorAgent.chat(request.getQuestion());
+            // 主管自己的记忆 id：加 sup- 前缀，和诊断会话、子会话在同一张快照表里分轨存，互不串话
+            // 不传 sessionId 就用 default，和诊断那边的默认会话行为对齐
+            String sessionId = request.getSessionId();
+            String memoryId = "sup-" + (sessionId == null || sessionId.isBlank() ? "default" : sessionId);
+            return supervisorAgent.chat(memoryId, request.getQuestion());
         } finally {
             // 无论成功失败都清理：线程会被复用，不清就会把这个用户的身份串给下一个人
             RequestContext.clear();

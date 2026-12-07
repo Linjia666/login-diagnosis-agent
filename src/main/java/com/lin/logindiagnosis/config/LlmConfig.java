@@ -136,12 +136,16 @@ public class LlmConfig {
     }
 
     // @Bean：组装主管 Agent
-    // 它手里没有数据源，只有一组“下属工具”——两个专家 Agent 被包装在里面
+    // 它手里没有数据源，只有一组"下属工具"——两个专家 Agent 被包装在里面
+    // 记忆和诊断 Agent 共用同一套（摘要压缩 + 版本化落库），靠 memoryId 的 sup- 前缀分开存
     @Bean
-    public SupervisorAgent supervisorAgent(ChatModel chatModel, AgentTools agentTools) {
+    public SupervisorAgent supervisorAgent(ChatModel chatModel,
+                                           AgentTools agentTools,
+                                           JdbcChatMemoryStore chatMemoryStore) {
         return AiServices.builder(SupervisorAgent.class)
                 .chatModel(chatModel)
                 .tools(agentTools)
+                .chatMemoryProvider(memoryId -> new SummarizingChatMemory(memoryId, chatMemoryStore, chatModel))
                 .build();
     }
 }
