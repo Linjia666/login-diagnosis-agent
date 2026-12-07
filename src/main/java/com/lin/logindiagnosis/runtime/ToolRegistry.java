@@ -3,10 +3,7 @@ package com.lin.logindiagnosis.runtime;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -96,5 +93,13 @@ public class ToolRegistry {
         } catch (Exception ignored) {
             // 审计表缺失/写失败时静默
         }
+    }
+    // 全部已登记工具的定义（给裁判看工具清单用）
+    public List<ToolDefinition> definitions() {
+        List<ToolDefinition> all = new ArrayList<>();
+        for (ToolHandler handler : handlers.values()) {
+            all.add(handler.definition());
+        }
+        return all;
     }
 }

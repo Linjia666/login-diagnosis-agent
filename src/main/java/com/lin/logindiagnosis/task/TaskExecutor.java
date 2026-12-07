@@ -14,6 +14,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import com.lin.logindiagnosis.runtime.ToolDefinition;
 
 import java.util.List;
 import java.util.Map;
@@ -82,13 +83,23 @@ public class TaskExecutor {
                 continue;
             }
 
+            // 完整性守卫（代码级）：人工步是处理关口，关口之前三类证据必须齐——缺哪类当场补哪类，不等裁判自觉
+            // 裁判已叫停（finishEarly）时不补：排查对象都不存在了，补查只是白跑，还会破坏 FINISH 的收尾
+            if (!finishEarly && "HUMAN".equals(toolName)) {
+                int humanSeq = ((Number) step.get("seq")).intValue();
+                String missingTool = findMissingEvidenceTool(taskId, humanSeq);
+                if (missingTool != null) {
+                    insertStepAt(taskId, humanSeq, missingTool, target);
+                    digest.append("（完整性守卫：人工步前发现缺少 ").append(missingTool).append(" 证据，已补步）；");
+                    continue;
+                }
+            }
             // 人工步：Agent 到此为止——步骤和任务一起挂起，等人工执行完再恢复
             if ("HUMAN".equals(toolName)) {
                 updateStep(stepId, "WAITING_HUMAN", null, "等待人工在登录系统侧执行：" + action);
                 taskService.updateStatus(taskId, "WAITING_HUMAN");
                 return taskService.getTaskDetail(taskId);
             }
-
             // 模型预算可能已在上一轮裁判后耗尽：先查，耗尽就停任务
             if (budget.modelCallsExhausted()) {
                 taskService.updateStatus(taskId, "BUDGET_EXCEEDED");
@@ -111,16 +122,48 @@ public class TaskExecutor {
             budget.consumeToolCall();
             String evidence = toolRegistry.execute(toolName, new ToolCallContext(taskId, stepId, target, action, digest.toString()));
 
-            // 步后判断：裁判也吃模型预算，记完账再调；模型看证据给判断和决策，证据与判断一起落库（证据链的一环）
+            // 给裁判的背景：剩余计划 + 可用工具清单——它做插入决策时要知道计划还剩什么、手里有什么工具
+            List<Map<String, Object>> remainingSteps = jdbcTemplate.queryForList(
+                    "SELECT seq, action, tool_name FROM investigation_step WHERE task_id = ? AND status = 'PENDING' AND id <> ? ORDER BY seq",
+                    taskId, stepId);
+            StringBuilder remaining = new StringBuilder();
+            for (Map<String, Object> r : remainingSteps) {
+                remaining.append("第").append(r.get("seq")).append("步：").append(r.get("action"))
+                        .append("（").append(r.get("tool_name")).append("）；");
+            }
+            if (remaining.isEmpty()) {
+                remaining.append("（无剩余步）");
+            }
+            StringBuilder toolCatalog = new StringBuilder();
+            for (ToolDefinition def : toolRegistry.definitions()) {
+                toolCatalog.append(def.name()).append("：").append(def.description()).append("；");
+            }
+
+            // 步后判断：裁判也吃模型预算，记完账再调；判断与决策一起落库（证据链的一环）
             budget.consumeModelCall();
-            StepJudgment judgment = stepJudge.judge(action, expected, evidence);
+            StepJudgment judgment = stepJudge.judge(action, expected, evidence,
+                    digest.toString(), remaining.toString(), toolCatalog.toString());
             updateStep(stepId, "DONE", evidence, judgment.getFinding());
             digest.append("第").append(step.get("seq")).append("步：").append(judgment.getFinding()).append("；");
 
-            // 裁判叫停：只置标记，不当场扫尾——循环继续走，人工步仍会停，工具步会被跳过
-            if ("FINISH_EARLY".equals(judgment.getNextAction())) {
+            // 应用裁判的 Loop 决策：决策只是提议，采纳与落库由代码说了算
+            if ("FINISH".equals(judgment.getDecision())) {
+                // 提前收尾：只置标记，不当场扫尾——循环继续走，人工步仍会停，工具步会被跳过
                 finishEarly = true;
+            } else if ("INSERT_STEP".equals(judgment.getDecision())) {
+                String newTool = judgment.getNewToolName();
+                if (newTool != null && !"HUMAN".equals(newTool) && toolRegistry.definitionOf(newTool).isPresent()) {
+                    // 采纳：插入落库（下一轮循环会现取到它），理由记进摘要，验收时能看到计划被改过
+                    insertStepAfter(taskId, ((Number) step.get("seq")).intValue(), judgment);
+                    digest.append("（裁判在第").append(step.get("seq")).append("步后插入新步：")
+                            .append(judgment.getNewAction()).append("，理由：").append(judgment.getReason()).append("）；");
+                } else {
+                    // 驳回：点名的工具未登记或不合规，决策作废，按计划继续
+                    digest.append("（裁判提议插入工具 ").append(newTool).append("，未登记或不合规，已驳回）；");
+                }
             }
+
+
         }
 
         // 计划步全部跑完（或被叫停）：进入验收状态，结论和复查在下一步做
@@ -196,5 +239,52 @@ public class TaskExecutor {
         jdbcTemplate.update(
                 "UPDATE investigation_step SET status = ?, evidence = ?, finding = ? WHERE id = ?",
                 status, evidence, finding, stepId);
+    }
+
+    // 在当前步之后插入一步新排查：后续步序号先全体顺延一位，新步占当前序号 +1
+    private void insertStepAfter(long taskId, int currentSeq, StepJudgment judgment) {
+        jdbcTemplate.update(
+                "UPDATE investigation_step SET seq = seq + 1 WHERE task_id = ? AND seq > ?",
+                taskId, currentSeq);
+        jdbcTemplate.update(
+                "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status) VALUES (?, ?, ?, ?, ?, 'PENDING')",
+                taskId, currentSeq + 1, judgment.getNewAction(), judgment.getNewToolName(), judgment.getNewExpected());
+    }
+    // 完整性核对：三类必备证据（账号状态、登录记录、手册策略）里第一个缺失的工具名，齐了返回 null
+// 一类证据算"有"：要么已查完（DONE），要么排在人工步之前等着查（PENDING 且序号在人工步之前）
+    private String findMissingEvidenceTool(long taskId, int humanSeq) {
+        String[] requiredTools = {"queryAccount", "queryLoginRecords", "askHandbook"};
+        for (String required : requiredTools) {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ? AND (status = 'DONE' OR (status = 'PENDING' AND seq < ?))",
+                    Integer.class, taskId, required, humanSeq);
+            if (count == null || count == 0) {
+                return required;
+            }
+        }
+        return null;
+    }
+
+    // 在指定序号处插入一步补查：该序号及之后的步全体顺延一位，新步占这个序号
+// 动作描述带"完整性守卫补步"字样——证据链里一眼能看出这步是代码补的，不是计划原装的
+    private void insertStepAt(long taskId, int seq, String toolName, String target) {
+        jdbcTemplate.update(
+                "UPDATE investigation_step SET seq = seq + 1 WHERE task_id = ? AND seq >= ?",
+                taskId, seq);
+        String action;
+        String expected;
+        if ("queryAccount".equals(toolName)) {
+            action = "查询 " + target + " 的账号状态（完整性守卫补步）";
+            expected = "账号状态、密码与令牌是否过期";
+        } else if ("queryLoginRecords".equals(toolName)) {
+            action = "查询 " + target + " 的最近登录记录（完整性守卫补步）";
+            expected = "登录成败记录与失败原因码";
+        } else {
+            action = "查询手册中的相关处理策略（完整性守卫补步）";
+            expected = "手册给出对应策略与处理办法";
+        }
+        jdbcTemplate.update(
+                "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status) VALUES (?, ?, ?, ?, ?, 'PENDING')",
+                taskId, seq, action, toolName, expected);
     }
 }
