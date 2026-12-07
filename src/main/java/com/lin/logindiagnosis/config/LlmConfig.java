@@ -6,6 +6,7 @@ import com.lin.logindiagnosis.agent.MemoryExtractor;
 import com.lin.logindiagnosis.agent.SupervisorAgent;
 import com.lin.logindiagnosis.memory.SummarizingChatMemory;
 import com.lin.logindiagnosis.memory.store.JdbcChatMemoryStore;
+import com.lin.logindiagnosis.observe.TracingChatModelListener;
 import com.lin.logindiagnosis.rag.KeywordContentRetriever;
 import com.lin.logindiagnosis.tool.AccountTool;
 import com.lin.logindiagnosis.tool.AgentTools;
@@ -25,6 +26,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import com.lin.logindiagnosis.observe.ModelLogListener;
+import com.lin.logindiagnosis.observe.ModelLogListener;
 import java.util.List;
 import java.time.Duration;
 
@@ -39,14 +41,14 @@ public class LlmConfig {
 
     // @Bean：普通模型客户端，处理非流式的调用（返回完整结果才给）
     @Bean
-    public ChatModel chatModel() {
+    public ChatModel chatModel(TracingChatModelListener tracingListener) {
         return OpenAiChatModel.builder()
                 .apiKey(apiKey)
                 .baseUrl("https://open.bigmodel.cn/api/paas/v4")
                 .modelName("glm-4-flash")
                 .temperature(0.3)
                 .timeout(Duration.ofSeconds(60))
-                .listeners(List.of(new ModelLogListener()))
+                .listeners(List.of(new ModelLogListener(), tracingListener))
                 .logRequests(false)
                 .logResponses(false)
                 .build();

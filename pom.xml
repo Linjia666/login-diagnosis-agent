@@ -18,6 +18,7 @@
     <properties>
         <java.version>17</java.version>
         <langchain4j.version>1.1.0</langchain4j.version>
+        <opentelemetry.version>1.67.0</opentelemetry.version>
     </properties>
 
     <dependencies>
@@ -69,7 +70,21 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
-
+        <!-- OpenTelemetry API：代码里用它创建 span（一次追踪里的最小片段） -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+        </dependency>
+        <!-- OpenTelemetry SDK：负责 span 的收集与批处理 -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk</artifactId>
+        </dependency>
+        <!-- OTLP 导出器：把 span 按 OTLP 协议发给 Langfuse -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-otlp</artifactId>
+        </dependency>
     </dependencies>
 
     <build>
@@ -81,4 +96,16 @@
             </plugin>
         </plugins>
     </build>
+    <!-- 版本管理：OpenTelemetry 一套包用 BOM 统一锁版本，各包不用再单独写版本号 -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>${opentelemetry.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 </project>
