@@ -8,9 +8,7 @@ import com.lin.logindiagnosis.memory.SummarizingChatMemory;
 import com.lin.logindiagnosis.memory.store.JdbcChatMemoryStore;
 import com.lin.logindiagnosis.observe.TracingChatModelListener;
 import com.lin.logindiagnosis.rag.KeywordContentRetriever;
-import com.lin.logindiagnosis.tool.AccountTool;
 import com.lin.logindiagnosis.tool.AgentTools;
-import com.lin.logindiagnosis.tool.LoginLogTool;
 import com.lin.logindiagnosis.tool.MemoryTool;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -26,7 +24,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import com.lin.logindiagnosis.observe.ModelLogListener;
-import com.lin.logindiagnosis.observe.ModelLogListener;
+import dev.langchain4j.mcp.McpToolProvider;
 import java.util.List;
 import java.time.Duration;
 
@@ -72,14 +70,14 @@ public class LlmConfig {
     @Bean
     public DiagnosisAgent diagnosisAgent(ChatModel chatModel,
                                          StreamingChatModel streamingChatModel,
-                                         AccountTool accountTool,
-                                         LoginLogTool loginLogTool,
                                          JdbcChatMemoryStore chatMemoryStore,
+                                         McpToolProvider mcpToolProvider,
                                          MemoryTool memoryTool) {
         return AiServices.builder(DiagnosisAgent.class)
                 .chatModel(chatModel)                    // 非流式方法走这个模型
                 .streamingChatModel(streamingChatModel)  // 返回 TokenStream 的流式方法走这个模型
-                .tools(accountTool, loginLogTool, memoryTool)  // 工具：查账号、查日志、查长期记忆
+                .tools(memoryTool)                 // 本地工具只剩查长期记忆
+                .toolProvider(mcpToolProvider)     // 查账号、查日志改走 MCP Server
                 // 记忆：带摘要压缩的自定义记忆，存取走 MySQL 的版本化仓库
                 // 对话变长时旧消息先被压成摘要；每次保存都新增一个快照版本，重启不丢
                 .chatMemoryProvider(memoryId -> new SummarizingChatMemory(memoryId, chatMemoryStore, chatModel))
