@@ -228,9 +228,8 @@ public class TaskExecutor {
             }
         }
 
-        // 计划步全部跑完（或被叫停）：进入验收状态，结论和复查在下一步做
-        taskService.updateStatus(taskId, "VERIFYING");
-        return taskService.getTaskDetail(taskId);
+        // 计划步全部跑完（或被叫停）：当场收尾验收——无人工步可等的任务不许永停在 VERIFYING
+        return closeOut(taskId, task, target, digest.toString());
     }
 
     // 恢复一个挂起的任务：人工回执 → 复查验证 → 出结论收尾（没解决就再挂起，循环回到人工关口）
@@ -440,4 +439,31 @@ public class TaskExecutor {
         }
         return null;
     }
+    // 收尾验收：没有人工步可等的任务在 execute 末尾当场验收，堵住"永停 VERIFYING、结论永空"的缺口
+// 流程与 resume 的验收段同口径：复查取新证据（经 Registry，审计行 step_id 为空）→ 验收员判断 → 落结论
+// 认可 → CONCLUDED；不认可 → 追加一条人工步转 WAITING_HUMAN，接回 resume 的现成闭环
+    private Map<String, Object> closeOut(long taskId, Map<String, Object> task, String target, String digest) {
+        taskService.updateStatus(taskId, "VERIFYING");
+        String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.forTask(taskId, target));
+        // 摘要尾部注明无人工环节，触发验收员的诊断收尾口径（TaskVerifier 规则 4）
+        VerificationResult result = verifier.verify((String) task.get("problem"),
+                digest + "（本任务无人工处理环节，按诊断收尾口径验收。）", freshEvidence);
+        appendStep(taskId, "复查验证", "queryAccount", "确认问题是否已解决",
+                freshEvidence, result.isResolved() ? "收尾验收通过：根因已定位" : "收尾验收未通过：证据不足以定位根因", "DONE");
+        if (result.isResolved()) {
+            // 根因已定位：结论与建议动作落库，任务收官
+            jdbcTemplate.update(
+                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'CONCLUDED' WHERE id = ?",
+                    result.getConclusion(), result.getOpenItems(), taskId);
+        } else {
+            // 证据不足：不许假装办完——追加人工步挂起，转入现成的人工闭环
+            jdbcTemplate.update(
+                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'WAITING_HUMAN' WHERE id = ?",
+                    result.getConclusion(), result.getOpenItems(), taskId);
+            appendStep(taskId, "收尾验收未通过，请人工介入核查", "HUMAN", "问题解决",
+                    null, result.getOpenItems(), "WAITING_HUMAN");
+        }
+        return taskService.getTaskDetail(taskId);
+    }
+
 }

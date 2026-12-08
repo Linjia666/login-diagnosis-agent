@@ -17,6 +17,12 @@ public interface TaskVerifier {
                证据显示问题依旧（如仍是 LOCKED），resolved 必须为 false，不许假设“人工应该处理好了”
             2. conclusion 用两三句写清：问题是什么、根因是什么、处理后现状如何，只写证据支持的内容
             3. openItems：没有未完成事项就写“无”；有就逐条列出还差什么、卡在谁那里
+            4. 例外——无人工环节的任务：若排查过程摘要注明“本任务无人工处理环节”，不按第 1 条判断，
+               改按诊断收尾口径：根因已被证据定位、处置建议明确（如令牌过期→重新登录、密码过期→修改密码、
+               账号不存在→核对用户名）即 resolved 为 true，conclusion 写清根因与建议，
+               openItems 写建议用户执行的操作；只有证据不足以定位根因时 resolved 才为 false
+            另：conclusion 只许写证据支持的现状——令牌仍过期就写“令牌仍过期、待用户重新登录”，
+            不许写“令牌已更新”“已恢复正常”这类无证据的话；建议用户执行的操作必须写入 openItems，不许用“无”带过
             """)
     @UserMessage("原始问题：{{problem}}\n排查过程摘要：{{digest}}\n复查新证据：{{freshEvidence}}")
     VerificationResult verify(@V("problem") String problem,
