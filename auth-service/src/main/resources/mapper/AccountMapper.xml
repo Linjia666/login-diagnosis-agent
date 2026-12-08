@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- auth-service 的全部 SQL：与迁移前 JdbcTemplate 里的语句逐条等价，未做任何改写 -->
+<mapper namespace="com.lin.authservice.mapper.AccountMapper">
+
+    <!-- 账号视图映射：布尔字段显式声明 javaType=boolean，SQL 算出的 1/0 由 MyBatis 直接落到 boolean -->
+    <resultMap id="AccountResultMap" type="com.lin.authservice.model.Account">
+        <id column="username" property="username" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="password_hash" property="passwordHash" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="status" property="status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="failed_count" property="failedCount" javaType="int" jdbcType="INTEGER"/>
+        <result column="still_locked" property="stillLocked" javaType="boolean" jdbcType="BOOLEAN"/>
+        <result column="pwd_expired" property="pwdExpired" javaType="boolean" jdbcType="BOOLEAN"/>
+    </resultMap>
+
+    <!-- 原：SELECT COUNT(*) FROM auth_account WHERE username = ? -->
+    <select id="countByUsername" resultType="int">
+        SELECT COUNT(*) FROM auth_account WHERE username = #{username}
+    </select>
+
+    <!-- 原：INSERT INTO auth_account (username, password_hash, password_changed_at, password_expires_at)
+             VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 90 DAY)) -->
+    <insert id="insertAccount">
+        INSERT INTO auth_account (username, password_hash, password_changed_at, password_expires_at)
+        VALUES (#{username}, #{passwordHash}, NOW(), DATE_ADD(NOW(), INTERVAL 90 DAY))
+    </insert>
+
+    <!-- 原：SELECT password_hash, status, failed_count,
+                (locked_until IS NOT NULL AND locked_until > NOW()) AS still_locked,
+                (password_expires_at < NOW()) AS pwd_expired
+             FROM auth_account WHERE username = ? -->
+    <select id="selectAccountView" resultMap="AccountResultMap">
+        SELECT password_hash,
+               status,
+               failed_count,
+               (locked_until IS NOT NULL AND locked_until > NOW()) AS still_locked,
+               (password_expires_at &lt; NOW()) AS pwd_expired
+        FROM auth_account
+        WHERE username = #{username}
+    </select>
+
+    <!-- 原：UPDATE auth_account SET status = 'NORMAL', failed_count = 0, locked_until = NULL WHERE username = ? -->
+    <update id="unlock">
+        UPDATE auth_account
+        SET status = 'NORMAL', failed_count = 0, locked_until = NULL
+        WHERE username = #{username}
+    </update>
+
+    <!-- 原：UPDATE auth_account SET status = 'LOCKED', failed_count = ?,
+                locked_until = DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE username = ? -->
+    <update id="lock">
+        UPDATE auth_account
+        SET status = 'LOCKED',
+            failed_count = #{failedCount},
+            locked_until = DATE_ADD(NOW(), INTERVAL 30 MINUTE)
+        WHERE username = #{username}
+    </update>
+
+    <!-- 原：UPDATE auth_account SET failed_count = ? WHERE username = ? -->
+    <update id="updateFailedCount">
+        UPDATE auth_account SET failed_count = #{failedCount} WHERE username = #{username}
+    </update>
+
+    <!-- 原：UPDATE auth_account SET failed_count = 0 WHERE username = ? -->
+    <update id="resetFailedCount">
+        UPDATE auth_account SET failed_count = 0 WHERE username = #{username}
+    </update>
+
+    <!-- 原：INSERT INTO auth_login_record (username, success, fail_reason, ip, trace_id)
+             VALUES (?, ?, ?, ?, ?)，success 传 1/0 -->
+    <insert id="insertLoginRecord">
+        INSERT INTO auth_login_record (username, success, fail_reason, ip, trace_id)
+        VALUES (#{username}, #{success}, #{failReason}, #{ip}, #{traceId})
+    </insert>
+
+</mapper>

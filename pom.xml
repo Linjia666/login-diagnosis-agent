@@ -54,10 +54,18 @@
             <version>${langchain4j.version}</version>
         </dependency>
 
-        <!-- JDBC 支持：用 JdbcTemplate 操作数据库，比手写 JDBC 简洁 -->
+        <!-- JDBC 支持：保留 spring-jdbc（schema.sql 初始化与事务基础设施仍需要它），
+             业务代码不再使用 JdbcTemplate -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+
+        <!-- MyBatis：数据访问改由 XML Mapper 承担，SQL 全部写在 resources/mapper 下 -->
+        <dependency>
+            <groupId>org.mybatis.spring.boot</groupId>
+            <artifactId>mybatis-spring-boot-starter</artifactId>
+            <version>3.0.4</version>
         </dependency>
 
         <!-- MySQL 驱动：Java 程序和 MySQL 之间靠它通信 -->

@@ -1,6 +1,6 @@
 package com.lin.logindiagnosis.runtime;
 
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.lin.logindiagnosis.mapper.ToolAuditMapper;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ToolRegistry {
 
     private final Map<String, ToolHandler> handlers = new HashMap<>();
-    private final JdbcTemplate jdbcTemplate;
+    private final ToolAuditMapper toolAuditMapper;
 
     // 工具执行专用线程池：守护线程，某个工具卡死也不会拖住应用退出
     private final ExecutorService toolExecutor = Executors.newCachedThreadPool(new ThreadFactory() {
@@ -35,8 +35,8 @@ public class ToolRegistry {
         }
     });
 
-    public ToolRegistry(List<ToolHandler> handlerList, JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+    public ToolRegistry(List<ToolHandler> handlerList, ToolAuditMapper toolAuditMapper) {
+        this.toolAuditMapper = toolAuditMapper;
         for (ToolHandler handler : handlerList) {
             String name = handler.definition().name();
             if (handlers.putIfAbsent(name, handler) != null) {
@@ -86,8 +86,7 @@ public class ToolRegistry {
     // 落一行审计：审计是旁路记录，写失败就吞掉，绝不反过来把诊断搞崩
     private void audit(ToolCallContext ctx, String toolName, String status, long durationMs, Integer outputSize, String error) {
         try {
-            jdbcTemplate.update(
-                    "INSERT INTO tool_audit (task_id, step_id, tool_name, target, status, duration_ms, output_size, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            toolAuditMapper.insertAudit(
                     ctx.taskId(), ctx.stepId(), toolName, ctx.targetUsername(), status, durationMs, outputSize,
                     error == null ? null : (error.length() > 255 ? error.substring(0, 255) : error));
         } catch (Exception ignored) {

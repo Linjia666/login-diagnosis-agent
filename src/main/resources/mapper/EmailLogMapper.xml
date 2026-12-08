@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- email_log 表：与迁移前 JdbcTemplate 里的语句逐条等价，未做任何改写 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.EmailLogMapper">
+
+    <!-- 原：INSERT INTO email_log (user_id, recipient, subject, conclusion_excerpt, status, detail)
+             VALUES (?, ?, ?, ?, ?, ?) -->
+    <insert id="insertLog">
+        INSERT INTO email_log (user_id, recipient, subject, conclusion_excerpt, status, detail)
+        VALUES (#{userId,jdbcType=VARCHAR}, #{recipient,jdbcType=VARCHAR}, #{subject,jdbcType=VARCHAR},
+                #{conclusionExcerpt,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR}, #{detail,jdbcType=VARCHAR})
+    </insert>
+
+    <!-- 原：SELECT COUNT(*) FROM email_log
+             WHERE user_id = ? AND recipient = ? AND status = 'SENT'
+               AND created_at > NOW() - INTERVAL ? MINUTE
+         注意：INTERVAL ? MINUTE 的写法与迁移前完全一致，参数仍走占位符 -->
+    <select id="countSentRecently" resultType="int">
+        SELECT COUNT(*) FROM email_log
+        WHERE user_id = #{userId}
+          AND recipient = #{recipient}
+          AND status = 'SENT'
+          AND created_at > NOW() - INTERVAL #{windowMinutes} MINUTE
+    </select>
+
+</mapper>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- tool_audit 表：与迁移前 JdbcTemplate 里的语句逐条等价，未做任何改写 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.ToolAuditMapper">
+
+    <!-- Map 结果映射：property 与列名同名，保证 JSON 里的 key 仍是数据库列名，字段一个不少 -->
+    <resultMap id="ToolAuditMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="task_id" property="task_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="step_id" property="step_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="tool_name" property="tool_name" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="target" property="target" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="status" property="status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="duration_ms" property="duration_ms" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="output_size" property="output_size" javaType="java.lang.Integer" jdbcType="INTEGER"/>
+        <result column="error" property="error" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="created_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 原：INSERT INTO tool_audit (task_id, step_id, tool_name, target, status, duration_ms, output_size, error)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) -->
+    <insert id="insertAudit">
+        INSERT INTO tool_audit (task_id, step_id, tool_name, target, status, duration_ms, output_size, error)
+        VALUES (#{taskId,jdbcType=BIGINT}, #{stepId,jdbcType=BIGINT}, #{toolName,jdbcType=VARCHAR},
+                #{target,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR}, #{durationMs,jdbcType=BIGINT},
+                #{outputSize,jdbcType=INTEGER}, #{error,jdbcType=VARCHAR})
+    </insert>
+
+    <!-- 原：SELECT * FROM tool_audit WHERE task_id = ? ORDER BY id -->
+    <select id="selectByTaskId" resultMap="ToolAuditMap">
+        SELECT id, task_id, step_id, tool_name, target, status, duration_ms, output_size, error, created_at
+        FROM tool_audit
+        WHERE task_id = #{taskId}
+        ORDER BY id
+    </select>
+
+</mapper>

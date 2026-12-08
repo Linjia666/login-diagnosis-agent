@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- investigation_task 主表：与迁移前 JdbcTemplate 里的语句逐条等价，未做任何改写 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.InvestigationTaskMapper">
+
+    <!-- Map 结果映射：按表结构枚举全部 10 列，property 与列名同名，保证接口 JSON key 不变 -->
+    <resultMap id="InvestigationTaskMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="user_id" property="user_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="target_username" property="target_username" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="problem" property="problem" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="status" property="status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="conclusion" property="conclusion" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+        <result column="open_items" property="open_items" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+        <result column="plan_source" property="plan_source" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="created_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+        <result column="updated_at" property="updated_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 原：INSERT INTO investigation_task (user_id, target_username, problem, status)
+             VALUES (?, ?, ?, 'CREATED')，主键回填 -->
+    <insert id="insertTask" parameterType="map" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO investigation_task (user_id, target_username, problem, status)
+        VALUES (#{userId,jdbcType=VARCHAR}, #{targetUsername,jdbcType=VARCHAR}, #{problem,jdbcType=VARCHAR}, 'CREATED')
+    </insert>
+
+    <!-- 原：UPDATE investigation_task SET plan_source = ? WHERE id = ? -->
+    <update id="updatePlanSource">
+        UPDATE investigation_task SET plan_source = #{planSource} WHERE id = #{id}
+    </update>
+
+    <!-- 原：UPDATE investigation_task SET status = ? WHERE id = ? -->
+    <update id="updateStatus">
+        UPDATE investigation_task SET status = #{status} WHERE id = #{id}
+    </update>
+
+    <!-- 原：SELECT * FROM investigation_task WHERE id = ? -->
+    <select id="selectById" resultMap="InvestigationTaskMap">
+        SELECT id, user_id, target_username, problem, status, conclusion, open_items, plan_source, created_at, updated_at
+        FROM investigation_task
+        WHERE id = #{id}
+    </select>
+
+    <!-- 原：UPDATE investigation_task SET conclusion = ?, open_items = ?, status = ? WHERE id = ? -->
+    <update id="updateConclusion">
+        UPDATE investigation_task
+        SET conclusion = #{conclusion,jdbcType=LONGVARCHAR},
+            open_items = #{openItems,jdbcType=LONGVARCHAR},
+            status = #{status}
+        WHERE id = #{id}
+    </update>
+
+    <!-- 原：SELECT * FROM investigation_task WHERE 1 = 1
+                [AND user_id = ?] [AND status = ?] ORDER BY id DESC
+         动态条件与原 StringBuilder 拼装等价：传了才拼，空串/空白视同没传 -->
+    <select id="listTasks" resultMap="InvestigationTaskMap">
+        SELECT id, user_id, target_username, problem, status, conclusion, open_items, plan_source, created_at, updated_at
+        FROM investigation_task
+        <where>
+            <if test="userId != null and userId.trim().length() > 0">
+                AND user_id = #{userId}
+            </if>
+            <if test="status != null and status.trim().length() > 0">
+                AND status = #{status}
+            </if>
+        </where>
+        ORDER BY id DESC
+    </select>
+
+</mapper>

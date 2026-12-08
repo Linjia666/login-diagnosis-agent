@@ -13,3 +13,10 @@ spring:
     init:
       # 每次启动执行 schema.sql 建表（表都带 IF NOT EXISTS，重复执行无副作用）
       mode: always
+
+# MyBatis：SQL 全部外置到 XML，Java 里不再出现任何 SQL 字符串
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: com.lin.authservice.model
+  configuration:
+    map-underscore-to-camel-case: true

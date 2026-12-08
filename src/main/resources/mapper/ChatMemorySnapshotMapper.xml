@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- chat_memory_snapshot 表：与迁移前 JdbcTemplate 里的语句逐条等价，未做任何改写 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.ChatMemorySnapshotMapper">
+
+    <!-- 原：SELECT messages FROM chat_memory_snapshot WHERE memory_id =? ORDER BY version DESC LIMIT 1 -->
+    <select id="selectLatestMessages" resultType="java.lang.String">
+        SELECT messages FROM chat_memory_snapshot
+        WHERE memory_id = #{memoryId}
+        ORDER BY version DESC
+        LIMIT 1
+    </select>
+
+    <!-- 原：SELECT COALESCE(MAX(version), 0) FROM chat_memory_snapshot WHERE memory_id =? -->
+    <select id="maxVersion" resultType="int">
+        SELECT COALESCE(MAX(version), 0) FROM chat_memory_snapshot WHERE memory_id = #{memoryId}
+    </select>
+
+    <!-- 原：INSERT INTO chat_memory_snapshot (memory_id, version, messages) VALUES (?,?,?) -->
+    <insert id="insertSnapshot">
+        INSERT INTO chat_memory_snapshot (memory_id, version, messages)
+        VALUES (#{memoryId,jdbcType=VARCHAR}, #{version,jdbcType=INTEGER}, #{messages,jdbcType=LONGVARCHAR})
+    </insert>
+
+    <!-- 原：DELETE FROM chat_memory_snapshot WHERE memory_id =? -->
+    <delete id="deleteByMemoryId">
+        DELETE FROM chat_memory_snapshot WHERE memory_id = #{memoryId}
+    </delete>
+
+</mapper>

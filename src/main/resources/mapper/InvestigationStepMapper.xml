@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- investigation_step 证据链表：与迁移前 JdbcTemplate 里的语句逐条等价
+     注意：XML 里 SQL 的比较符已转义（&lt; 与 &gt;），语义与原文完全一致 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.InvestigationStepMapper">
+
+    <!-- Map 结果映射：按表结构枚举全部 10 列，property 与列名同名，保证接口 JSON key 不变 -->
+    <resultMap id="InvestigationStepMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="task_id" property="task_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="seq" property="seq" javaType="java.lang.Integer" jdbcType="INTEGER"/>
+        <result column="action" property="action" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="tool_name" property="tool_name" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="expected" property="expected" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="evidence" property="evidence" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+        <result column="finding" property="finding" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+        <result column="status" property="status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="created_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 原：SELECT * FROM investigation_step WHERE task_id = ? ORDER BY seq -->
+    <select id="selectByTaskId" resultMap="InvestigationStepMap">
+        SELECT id, task_id, seq, action, tool_name, expected, evidence, finding, status, created_at
+        FROM investigation_step
+        WHERE task_id = #{taskId}
+        ORDER BY seq
+    </select>
+
+    <!-- 原：SELECT * FROM investigation_step WHERE task_id = ? AND status = 'PENDING' ORDER BY seq -->
+    <select id="selectPendingByTaskId" resultMap="InvestigationStepMap">
+        SELECT id, task_id, seq, action, tool_name, expected, evidence, finding, status, created_at
+        FROM investigation_step
+        WHERE task_id = #{taskId} AND status = 'PENDING'
+        ORDER BY seq
+    </select>
+
+    <!-- 原：SELECT * FROM investigation_step WHERE task_id = ? AND status = 'PENDING'
+             ORDER BY seq LIMIT 1 -->
+    <select id="selectNextPending" resultMap="InvestigationStepMap">
+        SELECT id, task_id, seq, action, tool_name, expected, evidence, finding, status, created_at
+        FROM investigation_step
+        WHERE task_id = #{taskId} AND status = 'PENDING'
+        ORDER BY seq
+        LIMIT 1
+    </select>
+
+    <!-- 原：SELECT id, tool_name FROM investigation_step WHERE task_id = ? AND status = 'PENDING'
+             AND seq > ? ORDER BY seq LIMIT 1 -->
+    <select id="selectNextPendingAfter" resultMap="InvestigationStepMap">
+        SELECT id, tool_name
+        FROM investigation_step
+        WHERE task_id = #{taskId} AND status = 'PENDING' AND seq &gt; #{currentSeq}
+        ORDER BY seq
+        LIMIT 1
+    </select>
+
+    <!-- 原：SELECT seq, action, tool_name FROM investigation_step WHERE task_id = ?
+             AND status = 'PENDING' AND id <> ? ORDER BY seq -->
+    <select id="selectRemainingSteps" resultMap="InvestigationStepMap">
+        SELECT seq, action, tool_name
+        FROM investigation_step
+        WHERE task_id = #{taskId} AND status = 'PENDING' AND id &lt;&gt; #{excludeStepId}
+        ORDER BY seq
+    </select>
+
+    <!-- 原：SELECT seq, finding FROM investigation_step WHERE task_id = ? AND status = 'DONE'
+             AND finding IS NOT NULL ORDER BY seq -->
+    <select id="selectDoneFindings" resultMap="InvestigationStepMap">
+        SELECT seq, finding
+        FROM investigation_step
+        WHERE task_id = #{taskId} AND status = 'DONE' AND finding IS NOT NULL
+        ORDER BY seq
+    </select>
+
+    <!-- 原：SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND status = ? -->
+    <select id="countByTaskIdAndStatus" resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM investigation_step WHERE task_id = #{taskId} AND status = #{status}
+    </select>
+
+    <!-- 原：SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ?
+             AND status IN ('DONE', 'DENIED') -->
+    <select id="countDoneOrDeniedByTool" resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM investigation_step
+        WHERE task_id = #{taskId} AND tool_name = #{toolName} AND status IN ('DONE', 'DENIED')
+    </select>
+
+    <!-- 原：SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ?
+             AND status = 'DONE' -->
+    <select id="countDoneByTool" resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM investigation_step
+        WHERE task_id = #{taskId} AND tool_name = #{toolName} AND status = 'DONE'
+    </select>
+
+    <!-- 原：SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ?
+             AND (status = 'DONE' OR (status = 'PENDING' AND seq < ?)) -->
+    <select id="countEvidenceBefore" resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM investigation_step
+        WHERE task_id = #{taskId} AND tool_name = #{toolName}
+          AND (status = 'DONE' OR (status = 'PENDING' AND seq &lt; #{humanSeq}))
+    </select>
+
+    <!-- 原：SELECT COALESCE(MAX(seq), 0) FROM investigation_step WHERE task_id = ? -->
+    <select id="maxSeq" resultType="java.lang.Integer">
+        SELECT COALESCE(MAX(seq), 0) FROM investigation_step WHERE task_id = #{taskId}
+    </select>
+
+    <!-- 原：SELECT MIN(seq) FROM investigation_step WHERE task_id = ? AND status = 'PENDING'
+             AND tool_name = 'HUMAN'，无数据时返回 null（Integer，不拆箱） -->
+    <select id="minPendingHumanSeq" resultType="java.lang.Integer">
+        SELECT MIN(seq) FROM investigation_step
+        WHERE task_id = #{taskId} AND status = 'PENDING' AND tool_name = 'HUMAN'
+    </select>
+
+    <!-- 原：INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status)
+             VALUES (?, ?, ?, ?, ?, 'PENDING') -->
+    <insert id="insertPendingStep">
+        INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status)
+        VALUES (#{taskId}, #{seq}, #{action,jdbcType=VARCHAR}, #{toolName,jdbcType=VARCHAR},
+                #{expected,jdbcType=VARCHAR}, 'PENDING')
+    </insert>
+
+    <!-- 原：INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, evidence,
+                finding, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?) -->
+    <insert id="insertStepFull">
+        INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, evidence, finding, status)
+        VALUES (#{taskId}, #{seq}, #{action,jdbcType=VARCHAR}, #{toolName,jdbcType=VARCHAR},
+                #{expected,jdbcType=VARCHAR}, #{evidence,jdbcType=LONGVARCHAR},
+                #{finding,jdbcType=LONGVARCHAR}, #{status,jdbcType=VARCHAR})
+    </insert>
+
+    <!-- 原：UPDATE investigation_step SET status = ?, evidence = ?, finding = ? WHERE id = ? -->
+    <update id="updateStepResult">
+        UPDATE investigation_step
+        SET status = #{status,jdbcType=VARCHAR},
+            evidence = #{evidence,jdbcType=LONGVARCHAR},
+            finding = #{finding,jdbcType=LONGVARCHAR}
+        WHERE id = #{stepId}
+    </update>
+
+    <!-- 原：UPDATE investigation_step SET action = ?, tool_name = ?, expected = ? WHERE id = ? -->
+    <update id="updateStepContent">
+        UPDATE investigation_step
+        SET action = #{action,jdbcType=VARCHAR},
+            tool_name = #{toolName,jdbcType=VARCHAR},
+            expected = #{expected,jdbcType=VARCHAR}
+        WHERE id = #{stepId}
+    </update>
+
+    <!-- 原：UPDATE investigation_step SET seq = seq + 1 WHERE task_id = ? AND seq > ? -->
+    <update id="shiftSeqAfter">
+        UPDATE investigation_step SET seq = seq + 1
+        WHERE task_id = #{taskId} AND seq &gt; #{currentSeq}
+    </update>
+
+    <!-- 原：UPDATE investigation_step SET seq = seq + 1 WHERE task_id = ? AND seq >= ? -->
+    <update id="shiftSeqAt">
+        UPDATE investigation_step SET seq = seq + 1
+        WHERE task_id = #{taskId} AND seq &gt;= #{fromSeq}
+    </update>
+
+    <!-- 原：UPDATE investigation_step SET seq = seq + ? WHERE task_id = ? AND seq >= ? -->
+    <update id="shiftSeqFrom">
+        UPDATE investigation_step SET seq = seq + #{offset}
+        WHERE task_id = #{taskId} AND seq &gt;= #{fromSeq}
+    </update>
+
+    <!-- 原：UPDATE investigation_step SET status = 'DONE',
+             evidence = '人工已在登录系统侧完成处理（回执）',
+             finding = '人工处理已回执，进入复查'
+             WHERE task_id = ? AND status = 'WAITING_HUMAN' -->
+    <update id="markWaitingHumanDone">
+        UPDATE investigation_step
+        SET status = 'DONE',
+            evidence = '人工已在登录系统侧完成处理（回执）',
+            finding = '人工处理已回执，进入复查'
+        WHERE task_id = #{taskId} AND status = 'WAITING_HUMAN'
+    </update>
+
+    <!-- 原：UPDATE investigation_step SET status = 'SKIPPED',
+             finding = '裁判 REPLAN：剩余计划整体作废，按当前证据重新规划'
+             WHERE task_id = ? AND status = 'PENDING' AND tool_name <> 'HUMAN' -->
+    <update id="skipPendingNonHuman">
+        UPDATE investigation_step
+        SET status = 'SKIPPED',
+            finding = '裁判 REPLAN：剩余计划整体作废，按当前证据重新规划'
+        WHERE task_id = #{taskId} AND status = 'PENDING' AND tool_name &lt;&gt; 'HUMAN'
+    </update>
+
+</mapper>

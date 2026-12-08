@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- agent_memory 表：与迁移前 JdbcTemplate 里的语句逐条等价，未做任何改写 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.AgentMemoryMapper">
+
+    <!-- Map 结果映射：按表结构枚举全部 22 列，property 与列名同名，保证 JSON key 不变 -->
+    <resultMap id="AgentMemoryMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="memory_id" property="memory_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="tenant_id" property="tenant_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="user_id" property="user_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="agent_id" property="agent_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="memory_type" property="memory_type" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="content_key" property="content_key" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="content_value" property="content_value" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+        <result column="description" property="description" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="scope" property="scope" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="source_type" property="source_type" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="task_id" property="task_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="confidence" property="confidence" javaType="java.math.BigDecimal" jdbcType="DECIMAL"/>
+        <result column="importance" property="importance" javaType="java.math.BigDecimal" jdbcType="DECIMAL"/>
+        <result column="status" property="status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="version" property="version" javaType="java.lang.Integer" jdbcType="INTEGER"/>
+        <result column="valid_from" property="valid_from" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+        <result column="expires_at" property="expires_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+        <result column="sensitivity" property="sensitivity" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="access_policy" property="access_policy" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="created_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+        <result column="updated_at" property="updated_at" javaType="java.sql.Timestamp" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 原：SELECT id, version FROM agent_memory
+             WHERE tenant_id = 'default' AND user_id =? AND agent_id =?
+               AND content_key =? AND status = 'ACTIVE' -->
+    <select id="selectActive" resultMap="AgentMemoryMap">
+        SELECT id, version FROM agent_memory
+        WHERE tenant_id = 'default'
+          AND user_id = #{userId}
+          AND agent_id = #{agentId}
+          AND content_key = #{key}
+          AND status = 'ACTIVE'
+    </select>
+
+    <!-- 原：UPDATE agent_memory SET status = 'SUPERSEDED' WHERE id =? -->
+    <update id="markSuperseded">
+        UPDATE agent_memory SET status = 'SUPERSEDED' WHERE id = #{id}
+    </update>
+
+    <!-- 原：INSERT INTO agent_memory (memory_id, user_id, agent_id, memory_type,
+                content_key, content_value, description, source_type, version)
+             VALUES (?,?,?,?,?,?,?,?,?) -->
+    <insert id="insertMemory">
+        INSERT INTO agent_memory (memory_id, user_id, agent_id, memory_type,
+                                  content_key, content_value, description, source_type, version)
+        VALUES (#{memoryId,jdbcType=VARCHAR}, #{userId,jdbcType=VARCHAR}, #{agentId,jdbcType=VARCHAR},
+                #{type,jdbcType=VARCHAR}, #{key,jdbcType=VARCHAR}, #{value,jdbcType=LONGVARCHAR},
+                #{description,jdbcType=VARCHAR}, #{sourceType,jdbcType=VARCHAR}, #{version,jdbcType=INTEGER})
+    </insert>
+
+    <!-- 原：SELECT * FROM agent_memory WHERE tenant_id = 'default' AND user_id =?
+             AND agent_id =? AND content_key =? AND status = 'ACTIVE'
+             AND (expires_at IS NULL OR expires_at > NOW()) -->
+    <select id="findActive" resultMap="AgentMemoryMap">
+        SELECT id, memory_id, tenant_id, user_id, agent_id, memory_type, content_key, content_value,
+               description, scope, source_type, task_id, confidence, importance, status, version,
+               valid_from, expires_at, sensitivity, access_policy, created_at, updated_at
+        FROM agent_memory
+        WHERE tenant_id = 'default'
+          AND user_id = #{userId}
+          AND agent_id = #{agentId}
+          AND content_key = #{key}
+          AND status = 'ACTIVE'
+          AND (expires_at IS NULL OR expires_at > NOW())
+    </select>
+
+    <!-- 原：SELECT memory_id, content_value, status, version, created_at FROM agent_memory
+             WHERE tenant_id = 'default' AND user_id =? AND agent_id =? AND content_key =?
+             ORDER BY version -->
+    <select id="history" resultMap="AgentMemoryMap">
+        SELECT memory_id, content_value, status, version, created_at
+        FROM agent_memory
+        WHERE tenant_id = 'default'
+          AND user_id = #{userId}
+          AND agent_id = #{agentId}
+          AND content_key = #{key}
+        ORDER BY version
+    </select>
+
+    <!-- 原：SELECT content_key, content_value, description FROM agent_memory
+             WHERE tenant_id = 'default' AND user_id = ? AND agent_id = ? AND status = 'ACTIVE'
+             AND (expires_at IS NULL OR expires_at > NOW()) -->
+    <select id="findAllActive" resultMap="AgentMemoryMap">
+        SELECT content_key, content_value, description
+        FROM agent_memory
+        WHERE tenant_id = 'default'
+          AND user_id = #{userId}
+          AND agent_id = #{agentId}
+          AND status = 'ACTIVE'
+          AND (expires_at IS NULL OR expires_at > NOW())
+    </select>
+
+</mapper>

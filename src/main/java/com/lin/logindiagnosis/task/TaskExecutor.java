@@ -3,6 +3,8 @@ package com.lin.logindiagnosis.task;
 import com.lin.logindiagnosis.agent.InvestigationPlanner;
 import com.lin.logindiagnosis.agent.StepJudge;
 import com.lin.logindiagnosis.agent.TaskVerifier;
+import com.lin.logindiagnosis.mapper.InvestigationStepMapper;
+import com.lin.logindiagnosis.mapper.InvestigationTaskMapper;
 import com.lin.logindiagnosis.model.InvestigationPlan;
 import com.lin.logindiagnosis.model.PlannedStep;
 import com.lin.logindiagnosis.model.StepJudgment;
@@ -16,7 +18,6 @@ import com.lin.logindiagnosis.runtime.ToolDefinition;
 import com.lin.logindiagnosis.runtime.ToolRegistry;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -29,7 +30,8 @@ import java.util.Map;
 @Service
 public class TaskExecutor {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final InvestigationTaskMapper taskMapper;
+    private final InvestigationStepMapper stepMapper;
     private final TaskService taskService;
     private final ToolRegistry toolRegistry;
     private final PolicyGuard policyGuard;
@@ -38,9 +40,11 @@ public class TaskExecutor {
     private final InvestigationPlanner planner;
 
     // 裁判和验收员都用注入的 ChatModel 现场组装；工具一律走 Registry，调用前先过 Guard
-    public TaskExecutor(JdbcTemplate jdbcTemplate, TaskService taskService,
+    public TaskExecutor(InvestigationTaskMapper taskMapper, InvestigationStepMapper stepMapper,
+                        TaskService taskService,
                         ToolRegistry toolRegistry, PolicyGuard policyGuard, ChatModel chatModel) {
-        this.jdbcTemplate = jdbcTemplate;
+        this.taskMapper = taskMapper;
+        this.stepMapper = stepMapper;
         this.taskService = taskService;
         this.toolRegistry = toolRegistry;
         this.policyGuard = policyGuard;
@@ -52,8 +56,7 @@ public class TaskExecutor {
     // 执行一个任务：一轮一步，每轮从库里取下一个 PENDING 步，直到取完、被裁判叫停、或撞上人工步
     // 每轮现取而不是开局全载入：计划中途被插入/替换/重规划的步，下一轮就能被拾取（Agent Loop 的地基）
     public Map<String, Object> execute(long taskId) {
-        Map<String, Object> task = jdbcTemplate.queryForMap(
-                "SELECT * FROM investigation_task WHERE id = ?", taskId);
+        Map<String, Object> task = taskMapper.selectById(taskId);
 
         // 完结守卫：只有刚建好未执行的任务（INVESTIGATING）能进执行循环
         // 已完结/等人工/验收中的任务再调 execute 一律原样返回——不许空转一圈把状态覆写了（任务 22 的教训）
@@ -63,8 +66,7 @@ public class TaskExecutor {
         String target = (String) task.get("target_username");
 
         // 契约按开局时的计划快照立约（允许工具集以开局为准，执行期不扩）
-        List<Map<String, Object>> planSnapshot = jdbcTemplate.queryForList(
-                "SELECT * FROM investigation_step WHERE task_id = ? AND status = 'PENDING' ORDER BY seq", taskId);
+        List<Map<String, Object>> planSnapshot = stepMapper.selectPendingByTaskId(taskId);
 
         // 已完成步的判断摘要：给手册步当背景，让它查得更准
         StringBuilder digest = new StringBuilder();
@@ -79,20 +81,16 @@ public class TaskExecutor {
 
         while (true) {
             // 取下一个待执行步：没有 PENDING 步了就收尾
-            List<Map<String, Object>> next = jdbcTemplate.queryForList(
-                    "SELECT * FROM investigation_step WHERE task_id = ? AND status = 'PENDING' ORDER BY seq LIMIT 1", taskId);
+            List<Map<String, Object>> next = stepMapper.selectNextPending(taskId);
             if (next.isEmpty()) {
                 // 收尾完整性守卫：没有人工关口的任务在这里补最后一道——三类证据缺哪类，先补再收尾
                 // 裁判喊停但一步都没跳过时（多半是在最后一步喊的 FINISH）照样补：那种 FINISH 没砍掉任何步，不许连守卫一起吞掉
                 // 只有 FINISH 真跳过步（如账号不存在，后续步已 SKIPPED）才放行，理由与人工关口前一致
-                Integer skippedCount = jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND status = 'SKIPPED'",
-                        Integer.class, taskId);
+                Integer skippedCount = stepMapper.countByTaskIdAndStatus(taskId, "SKIPPED");
                 if (!finishEarly || skippedCount == null || skippedCount == 0) {
                     String missingTool = findMissingEvidenceToolAtClose(taskId);
                     if (missingTool != null) {
-                        Integer maxSeq = jdbcTemplate.queryForObject(
-                                "SELECT COALESCE(MAX(seq), 0) FROM investigation_step WHERE task_id = ?", Integer.class, taskId);
+                        Integer maxSeq = stepMapper.maxSeq(taskId);
                         insertStepAt(taskId, maxSeq + 1, missingTool, target);
                         // 守卫补的是代码强制要求的证据：此时已无其他待办步，清掉收尾标记只放行这一步，不许它被 FINISH 的跳步逻辑吞掉（任务 33 的教训）
                         finishEarly = false;
@@ -154,9 +152,7 @@ public class TaskExecutor {
             String evidence = toolRegistry.execute(toolName, new ToolCallContext(taskId, stepId, target, action, digest.toString()));
 
             // 给裁判的背景：剩余计划 + 可用工具清单——它做插入决策时要知道计划还剩什么、手里有什么工具
-            List<Map<String, Object>> remainingSteps = jdbcTemplate.queryForList(
-                    "SELECT seq, action, tool_name FROM investigation_step WHERE task_id = ? AND status = 'PENDING' AND id <> ? ORDER BY seq",
-                    taskId, stepId);
+            List<Map<String, Object>> remainingSteps = stepMapper.selectRemainingSteps(taskId, stepId);
             StringBuilder remaining = new StringBuilder();
             for (Map<String, Object> r : remainingSteps) {
                 remaining.append("第").append(r.get("seq")).append("步：").append(r.get("action"))
@@ -234,8 +230,7 @@ public class TaskExecutor {
 
     // 恢复一个挂起的任务：人工回执 → 复查验证 → 出结论收尾（没解决就再挂起，循环回到人工关口）
     public Map<String, Object> resume(long taskId) {
-        Map<String, Object> task = jdbcTemplate.queryForMap(
-                "SELECT * FROM investigation_task WHERE id = ?", taskId);
+        Map<String, Object> task = taskMapper.selectById(taskId);
         // 只处理正在等人工的任务；其他状态原样返回，不乱动
         if (!"WAITING_HUMAN".equals(task.get("status"))) {
             return taskService.getTaskDetail(taskId);
@@ -244,9 +239,7 @@ public class TaskExecutor {
         String problem = (String) task.get("problem");
 
         // 1）人工步置 DONE：resume 这个调用本身就是回执
-        jdbcTemplate.update(
-                "UPDATE investigation_step SET status = 'DONE', evidence = '人工已在登录系统侧完成处理（回执）', finding = '人工处理已回执，进入复查' WHERE task_id = ? AND status = 'WAITING_HUMAN'",
-                taskId);
+        stepMapper.markWaitingHumanDone(taskId);
 
         // 2）进入验收：重新查一次账号状态——这是新证据，不许拿旧证据充数；同样经 Registry 调用
         taskService.updateStatus(taskId, "VERIFYING");
@@ -260,14 +253,10 @@ public class TaskExecutor {
 
         if (result.isResolved()) {
             // 解决：结论和未完成事项落库，任务收官
-            jdbcTemplate.update(
-                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'CONCLUDED' WHERE id = ?",
-                    result.getConclusion(), result.getOpenItems(), taskId);
+            taskMapper.updateConclusion(result.getConclusion(), result.getOpenItems(), "CONCLUDED", taskId);
         } else {
             // 没解决：阶段结论照样落库，再追加一步人工步重新挂起——不许假装办完
-            jdbcTemplate.update(
-                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'WAITING_HUMAN' WHERE id = ?",
-                    result.getConclusion(), result.getOpenItems(), taskId);
+            taskMapper.updateConclusion(result.getConclusion(), result.getOpenItems(), "WAITING_HUMAN", taskId);
             appendStep(taskId, "复查未通过，请再次人工处理", "HUMAN", "问题解决",
                     null, result.getOpenItems(), "WAITING_HUMAN");
         }
@@ -276,9 +265,7 @@ public class TaskExecutor {
 
     // 汇总一个任务全部已完成步的判断，作为验收背景
     private String buildDigest(long taskId) {
-        List<Map<String, Object>> steps = jdbcTemplate.queryForList(
-                "SELECT seq, finding FROM investigation_step WHERE task_id = ? AND status = 'DONE' AND finding IS NOT NULL ORDER BY seq",
-                taskId);
+        List<Map<String, Object>> steps = stepMapper.selectDoneFindings(taskId);
         StringBuilder digest = new StringBuilder();
         for (Map<String, Object> step : steps) {
             digest.append("第").append(step.get("seq")).append("步：").append(step.get("finding")).append("；");
@@ -289,28 +276,20 @@ public class TaskExecutor {
     // 追加一步到证据链末尾：序号取当前最大值 +1
     private void appendStep(long taskId, String action, String toolName, String expected,
                             String evidence, String finding, String status) {
-        Integer maxSeq = jdbcTemplate.queryForObject(
-                "SELECT COALESCE(MAX(seq), 0) FROM investigation_step WHERE task_id = ?", Integer.class, taskId);
-        jdbcTemplate.update(
-                "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, evidence, finding, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                taskId, maxSeq + 1, action, toolName, expected, evidence, finding, status);
+        Integer maxSeq = stepMapper.maxSeq(taskId);
+        stepMapper.insertStepFull(taskId, maxSeq + 1, action, toolName, expected, evidence, finding, status);
     }
 
     // 更新一步的执行结果：状态、证据、判断一次写清
     private void updateStep(long stepId, String status, String evidence, String finding) {
-        jdbcTemplate.update(
-                "UPDATE investigation_step SET status = ?, evidence = ?, finding = ? WHERE id = ?",
-                status, evidence, finding, stepId);
+        stepMapper.updateStepResult(stepId, status, evidence, finding);
     }
 
     // 在当前步之后插入一步新排查：后续步序号先全体顺延一位，新步占当前序号 +1
     private void insertStepAfter(long taskId, int currentSeq, StepJudgment judgment) {
-        jdbcTemplate.update(
-                "UPDATE investigation_step SET seq = seq + 1 WHERE task_id = ? AND seq > ?",
-                taskId, currentSeq);
-        jdbcTemplate.update(
-                "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status) VALUES (?, ?, ?, ?, ?, 'PENDING')",
-                taskId, currentSeq + 1, judgment.getNewAction(), judgment.getNewToolName(), judgment.getNewExpected());
+        stepMapper.shiftSeqAfter(taskId, currentSeq);
+        stepMapper.insertPendingStep(taskId, currentSeq + 1,
+                judgment.getNewAction(), judgment.getNewToolName(), judgment.getNewExpected());
     }
 
     // 完整性核对：三类必备证据（账号状态、登录记录、手册策略）里第一个缺失的工具名，齐了返回 null
@@ -318,9 +297,7 @@ public class TaskExecutor {
     private String findMissingEvidenceTool(long taskId, int humanSeq) {
         String[] requiredTools = {"queryAccount", "queryLoginRecords", "askHandbook"};
         for (String required : requiredTools) {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ? AND (status = 'DONE' OR (status = 'PENDING' AND seq < ?))",
-                    Integer.class, taskId, required, humanSeq);
+            Integer count = stepMapper.countEvidenceBefore(taskId, required, humanSeq);
             if (count == null || count == 0) {
                 return required;
             }
@@ -331,9 +308,7 @@ public class TaskExecutor {
     // 在指定序号处插入一步补查：该序号及之后的步全体顺延一位，新步占这个序号
     // 动作描述带"完整性守卫补步"字样——证据链里一眼能看出这步是代码补的，不是计划原装的
     private void insertStepAt(long taskId, int seq, String toolName, String target) {
-        jdbcTemplate.update(
-                "UPDATE investigation_step SET seq = seq + 1 WHERE task_id = ? AND seq >= ?",
-                taskId, seq);
+        stepMapper.shiftSeqAt(taskId, seq);
         String action;
         String expected;
         if ("queryAccount".equals(toolName)) {
@@ -346,17 +321,13 @@ public class TaskExecutor {
             action = "查询手册中的相关处理策略（完整性守卫补步）";
             expected = "手册给出对应策略与处理办法";
         }
-        jdbcTemplate.update(
-                "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status) VALUES (?, ?, ?, ?, ?, 'PENDING')",
-                taskId, seq, action, toolName, expected);
+        stepMapper.insertPendingStep(taskId, seq, action, toolName, expected);
     }
 
     // REPLACE_NEXT 落地：把紧接着的下一步原地换成裁判点名的步（序号、状态不变，只换内容）
     // 下一步不存在、或是人工步时不动手，返回 false 交调用方记驳回——人工步谁都不许换
     private boolean replaceNextStep(long taskId, int currentSeq, StepJudgment judgment) {
-        List<Map<String, Object>> nextSteps = jdbcTemplate.queryForList(
-                "SELECT id, tool_name FROM investigation_step WHERE task_id = ? AND status = 'PENDING' AND seq > ? ORDER BY seq LIMIT 1",
-                taskId, currentSeq);
+        List<Map<String, Object>> nextSteps = stepMapper.selectNextPendingAfter(taskId, currentSeq);
         if (nextSteps.isEmpty()) {
             return false;
         }
@@ -364,10 +335,8 @@ public class TaskExecutor {
         if ("HUMAN".equals(nextStep.get("tool_name"))) {
             return false;
         }
-        jdbcTemplate.update(
-                "UPDATE investigation_step SET action = ?, tool_name = ?, expected = ? WHERE id = ?",
-                judgment.getNewAction(), judgment.getNewToolName(), judgment.getNewExpected(),
-                ((Number) nextStep.get("id")).longValue());
+        stepMapper.updateStepContent(((Number) nextStep.get("id")).longValue(),
+                judgment.getNewAction(), judgment.getNewToolName(), judgment.getNewExpected());
         return true;
     }
 
@@ -375,9 +344,7 @@ public class TaskExecutor {
     // 新步过滤三道：人工步不要（原人工步还在）、已查过的工具不重复排、未登记的工具丢弃
     // 落位：有人等着的人工步就插在它前面（顺延腾位），没有就接在最大序号之后
     private void replanRemaining(long taskId, String problem, String target, StringBuilder digest) {
-        jdbcTemplate.update(
-                "UPDATE investigation_step SET status = 'SKIPPED', finding = '裁判 REPLAN：剩余计划整体作废，按当前证据重新规划' WHERE task_id = ? AND status = 'PENDING' AND tool_name <> 'HUMAN'",
-                taskId);
+        stepMapper.skipPendingNonHuman(taskId);
 
         // 把已查明的事实塞进问题里，计划员只规划没查过的后续步
         InvestigationPlan newPlan = planner.plan(
@@ -390,9 +357,7 @@ public class TaskExecutor {
             if (tool == null || "HUMAN".equals(tool) || !toolRegistry.definitionOf(tool).isPresent()) {
                 continue;
             }
-            Integer done = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ? AND status = 'DONE'",
-                    Integer.class, taskId, tool);
+            Integer done = stepMapper.countDoneByTool(taskId, tool);
             if (done != null && done > 0) {
                 continue;
             }
@@ -403,24 +368,17 @@ public class TaskExecutor {
             return;
         }
 
-        Integer humanSeq = jdbcTemplate.queryForObject(
-                "SELECT MIN(seq) FROM investigation_step WHERE task_id = ? AND status = 'PENDING' AND tool_name = 'HUMAN'",
-                Integer.class, taskId);
+        Integer humanSeq = stepMapper.minPendingHumanSeq(taskId);
         int insertSeq;
         if (humanSeq != null) {
-            jdbcTemplate.update(
-                    "UPDATE investigation_step SET seq = seq + ? WHERE task_id = ? AND seq >= ?",
-                    fresh.size(), taskId, humanSeq);
+            stepMapper.shiftSeqFrom(taskId, fresh.size(), humanSeq);
             insertSeq = humanSeq;
         } else {
-            Integer maxSeq = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE(MAX(seq), 0) FROM investigation_step WHERE task_id = ?", Integer.class, taskId);
+            Integer maxSeq = stepMapper.maxSeq(taskId);
             insertSeq = maxSeq + 1;
         }
         for (PlannedStep s : fresh) {
-            jdbcTemplate.update(
-                    "INSERT INTO investigation_step (task_id, seq, action, tool_name, expected, status) VALUES (?, ?, ?, ?, ?, 'PENDING')",
-                    taskId, insertSeq++, s.getAction(), s.getToolName(), s.getExpected());
+            stepMapper.insertPendingStep(taskId, insertSeq++, s.getAction(), s.getToolName(), s.getExpected());
         }
         digest.append("（REPLAN 完成：新排 ").append(fresh.size()).append(" 步）；");
     }
@@ -430,9 +388,7 @@ public class TaskExecutor {
     private String findMissingEvidenceToolAtClose(long taskId) {
         String[] requiredTools = {"queryAccount", "queryLoginRecords", "askHandbook"};
         for (String required : requiredTools) {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM investigation_step WHERE task_id = ? AND tool_name = ? AND status IN ('DONE', 'DENIED')",
-                    Integer.class, taskId, required);
+            Integer count = stepMapper.countDoneOrDeniedByTool(taskId, required);
             if (count == null || count == 0) {
                 return required;
             }
@@ -452,14 +408,10 @@ public class TaskExecutor {
                 freshEvidence, result.isResolved() ? "收尾验收通过：根因已定位" : "收尾验收未通过：证据不足以定位根因", "DONE");
         if (result.isResolved()) {
             // 根因已定位：结论与建议动作落库，任务收官
-            jdbcTemplate.update(
-                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'CONCLUDED' WHERE id = ?",
-                    result.getConclusion(), result.getOpenItems(), taskId);
+            taskMapper.updateConclusion(result.getConclusion(), result.getOpenItems(), "CONCLUDED", taskId);
         } else {
             // 证据不足：不许假装办完——追加人工步挂起，转入现成的人工闭环
-            jdbcTemplate.update(
-                    "UPDATE investigation_task SET conclusion = ?, open_items = ?, status = 'WAITING_HUMAN' WHERE id = ?",
-                    result.getConclusion(), result.getOpenItems(), taskId);
+            taskMapper.updateConclusion(result.getConclusion(), result.getOpenItems(), "WAITING_HUMAN", taskId);
             appendStep(taskId, "收尾验收未通过，请人工介入核查", "HUMAN", "问题解决",
                     null, result.getOpenItems(), "WAITING_HUMAN");
         }

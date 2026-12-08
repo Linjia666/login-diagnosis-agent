@@ -1,0 +1,38 @@
+package com.lin.authservice.mapper;
+
+import com.lin.authservice.model.Account;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+// 账号与登录记录的数据访问接口：只声明方法，SQL 全部在 resources/mapper/AccountMapper.xml
+@Mapper
+public interface AccountMapper {
+
+    // 注册前查重：同名账号数量
+    int countByUsername(@Param("username") String username);
+
+    // 注册：密码只存哈希，改密时间/过期时间由数据库 NOW() 计算
+    void insertAccount(@Param("username") String username, @Param("passwordHash") String passwordHash);
+
+    // 登录裁决用的账号视图：锁定是否仍有效、密码是否过期都由 SQL 算好
+    Account selectAccountView(@Param("username") String username);
+
+    // 锁定已到期：自动解锁，计数清零
+    void unlock(@Param("username") String username);
+
+    // 第三次错密：当场锁定 30 分钟
+    void lock(@Param("username") String username, @Param("failedCount") int failedCount);
+
+    // 未达阈值：只累加失败次数
+    void updateFailedCount(@Param("username") String username, @Param("failedCount") int failedCount);
+
+    // 密码正确：失败计数清零
+    void resetFailedCount(@Param("username") String username);
+
+    // 每一次登录尝试（成败、含查无此人）都留痕
+    void insertLoginRecord(@Param("username") String username,
+                           @Param("success") int success,
+                           @Param("failReason") String failReason,
+                           @Param("ip") String ip,
+                           @Param("traceId") String traceId);
+}
