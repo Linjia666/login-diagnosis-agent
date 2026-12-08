@@ -1,0 +1,53 @@
+### 1. 注册 zhangsan（期望 success: true）
+POST http://localhost:8082/api/auth/register
+Content-Type: application/json
+
+{"username": "zhangsan", "password": "test123"}
+
+### 2. 再注册一次 zhangsan（期望 success: false，用户名已存在）
+POST http://localhost:8082/api/auth/register
+Content-Type: application/json
+
+{"username": "zhangsan", "password": "test123"}
+
+### 3. zhangsan 正确密码登录（期望 success: true, failReason: null）
+POST http://localhost:8082/api/auth/login
+Content-Type: application/json
+
+{"username": "zhangsan", "password": "test123"}
+
+### 4. 注册 lisi（期望 success: true）
+POST http://localhost:8082/api/auth/register
+Content-Type: application/json
+
+{"username": "lisi", "password": "lisi123"}
+
+### 5. lisi 错密码第 1 次（期望 PASSWORD_WRONG）
+POST http://localhost:8082/api/auth/login
+Content-Type: application/json
+
+{"username": "lisi", "password": "wrong"}
+
+### 6. lisi 错密码第 2 次（期望 PASSWORD_WRONG）
+POST http://localhost:8082/api/auth/login
+Content-Type: application/json
+
+{"username": "lisi", "password": "wrong"}
+
+### 7. lisi 错密码第 3 次（期望 ACCOUNT_LOCKED，这次就锁）
+POST http://localhost:8082/api/auth/login
+Content-Type: application/json
+
+{"username": "lisi", "password": "wrong"}
+
+### 8. lisi 正确密码（期望仍是 ACCOUNT_LOCKED，锁定期内对的也不放）
+POST http://localhost:8082/api/auth/login
+Content-Type: application/json
+
+{"username": "lisi", "password": "lisi123"}
+
+### 9. 查无此人 meiyou（期望 USER_NOT_FOUND）
+POST http://localhost:8082/api/auth/login
+Content-Type: application/json
+
+{"username": "meiyou", "password": "whatever"}
