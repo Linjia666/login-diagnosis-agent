@@ -49,3 +49,4 @@ logs/
 Thumbs.db
 # WorkBuddy 工作目录（备份/记忆，不入库）
 .workbuddy/
+*.http

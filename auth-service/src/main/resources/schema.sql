@@ -24,5 +24,15 @@ CREATE TABLE IF NOT EXISTS auth_login_record (
     fail_reason VARCHAR(32) NULL COMMENT '失败原因码：PASSWORD_WRONG / ACCOUNT_LOCKED / PASSWORD_EXPIRED / USER_NOT_FOUND / TOKEN_EXPIRED / TOKEN_INVALID / ACCOUNT_DISABLED / ACCOUNT_EXPIRED',
     ip VARCHAR(45) NULL COMMENT '来源 IP',
     trace_id VARCHAR(36) NOT NULL COMMENT '本次尝试的链路 ID（UUID）',
+    token_id VARCHAR(36) NULL COMMENT '关联令牌 ID（/me 校验失败时记录被校验的令牌）',
     INDEX idx_record_user_time (username, login_time)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录记录表';
+
+-- 令牌表：登录成功签发，2 小时有效；/me 校验、内部视图推导 tokenExpired 都查这张表
+CREATE TABLE IF NOT EXISTS auth_token (
+id VARCHAR(36) PRIMARY KEY COMMENT '令牌 ID（UUID）',
+username VARCHAR(64) NOT NULL COMMENT '所属账号',
+issued_at DATETIME NOT NULL COMMENT '签发时间',
+expires_at DATETIME NOT NULL COMMENT '过期时间（签发 +2 小时）',
+issued_trace_id VARCHAR(36) NULL COMMENT '签发那次登录的 trace_id'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='令牌表';
