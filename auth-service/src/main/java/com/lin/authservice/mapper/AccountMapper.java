@@ -20,6 +20,13 @@ public interface AccountMapper {
     // 锁定已到期：自动解锁，计数清零
     void unlock(@Param("username") String username);
 
+    // 禁用账号：status 置 DISABLED（不动失败计数与锁定时间）。
+    // 返回影响行数仅供并发兜底判断，正常路径的成败由调用方按 status 判断
+    int disable(@Param("username") String username);
+
+    // 启用账号：仅把 DISABLED 还原为 NORMAL，其他字段不动
+    int enable(@Param("username") String username);
+
     // 第三次错密：当场锁定 30 分钟
     void lock(@Param("username") String username, @Param("failedCount") int failedCount);
 
@@ -35,4 +42,16 @@ public interface AccountMapper {
                            @Param("failReason") String failReason,
                            @Param("ip") String ip,
                            @Param("traceId") String traceId);
+
+    // 写登录记录（带令牌关联）：/me 过期校验与登录成功时用，token_id 串起"令牌—事件"证据链
+    void insertLoginRecordWithToken(@Param("username") String username, @Param("success") int success,
+                                    @Param("failReason") String failReason, @Param("ip") String ip,
+                                    @Param("traceId") String traceId, @Param("tokenId") String tokenId);
+    // 查某用户最近 N 条登录记录（内部接口用）：时间倒序，success 以 boolean 返回
+    java.util.List<com.lin.authservice.model.LoginRecordView> selectRecentRecords(
+            @Param("username") String username, @Param("limit") int limit);
+
+    // 改密：更新哈希并把密码有效期重置为 90 天
+    void updatePassword(@Param("username") String username, @Param("passwordHash") String passwordHash);
+
 }

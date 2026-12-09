@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lin.authservice.mapper.TokenMapper">
+
+    <resultMap id="authTokenMap" type="com.lin.authservice.model.AuthToken">
+        <id column="id" property="id"/>
+        <result column="username" property="username"/>
+        <result column="issued_at" property="issuedAt"/>
+        <result column="expires_at" property="expiresAt"/>
+        <result column="issued_trace_id" property="issuedTraceId"/>
+    </resultMap>
+
+    <insert id="insertToken">
+        INSERT INTO auth_token (id, username, issued_at, expires_at, issued_trace_id)
+        VALUES (#{id}, #{username}, NOW(), DATE_ADD(NOW(), INTERVAL 2 HOUR), #{issuedTraceId})
+    </insert>
+
+    <select id="selectById" resultMap="authTokenMap">
+        SELECT id, username, issued_at, expires_at, issued_trace_id
+        FROM auth_token
+        WHERE id = #{id}
+    </select>
+    <select id="selectLatestByUsername" resultMap="authTokenMap">
+        SELECT id, username, issued_at, expires_at, issued_trace_id
+        FROM auth_token
+        WHERE username = #{username}
+        ORDER BY issued_at DESC, id DESC
+        LIMIT 1
+    </select>
+
+    <update id="expireLatestByUsername">
+        UPDATE auth_token
+        SET expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE)
+        WHERE username = #{username}
+        ORDER BY issued_at DESC, id DESC
+        LIMIT 1
+    </update>
+</mapper>

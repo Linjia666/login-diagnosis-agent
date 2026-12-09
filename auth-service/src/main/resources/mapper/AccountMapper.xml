@@ -12,6 +12,10 @@
         <result column="failed_count" property="failedCount" javaType="int" jdbcType="INTEGER"/>
         <result column="still_locked" property="stillLocked" javaType="boolean" jdbcType="BOOLEAN"/>
         <result column="pwd_expired" property="pwdExpired" javaType="boolean" jdbcType="BOOLEAN"/>
+        <!-- 账号过期时间保留原始时间类型：是否过期由 Account.isAccountExpired() 统一判断，
+             不在 SQL 里再算一个布尔列，避免两处口径不一致 -->
+        <result column="account_expires_at" property="accountExpiresAt"
+                javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
     </resultMap>
 
     <!-- 原：SELECT COUNT(*) FROM auth_account WHERE username = ? -->
@@ -29,13 +33,15 @@
     <!-- 原：SELECT password_hash, status, failed_count,
                 (locked_until IS NOT NULL AND locked_until > NOW()) AS still_locked,
                 (password_expires_at < NOW()) AS pwd_expired
-             FROM auth_account WHERE username = ? -->
+             FROM auth_account WHERE username = ?
+         新增 account_expires_at 原始列：供登录裁决的"账号过期"一关与内部账号视图共用 -->
     <select id="selectAccountView" resultMap="AccountResultMap">
         SELECT password_hash,
                status,
                failed_count,
                (locked_until IS NOT NULL AND locked_until > NOW()) AS still_locked,
-               (password_expires_at &lt; NOW()) AS pwd_expired
+               (password_expires_at &lt; NOW()) AS pwd_expired,
+               account_expires_at
         FROM auth_account
         WHERE username = #{username}
     </select>
@@ -45,6 +51,22 @@
         UPDATE auth_account
         SET status = 'NORMAL', failed_count = 0, locked_until = NULL
         WHERE username = #{username}
+    </update>
+
+    <!-- 禁用账号：只把 status 置为 DISABLED，不动 failed_count / locked_until / 密码时间。
+         WHERE 里再排除 LOCKED 是兜底：调用方（AdminController）已先按 status 判断过，
+         这里防的是判断与更新之间的并发写入——锁定中的账号不允许被禁用覆盖 -->
+    <update id="disable">
+        UPDATE auth_account
+        SET status = 'DISABLED'
+        WHERE username = #{username} AND status != 'LOCKED'
+    </update>
+
+    <!-- 启用账号：只把 DISABLED 还原为 NORMAL，其他字段一概不动（失败计数、锁定时间保持原值） -->
+    <update id="enable">
+        UPDATE auth_account
+        SET status = 'NORMAL'
+        WHERE username = #{username} AND status = 'DISABLED'
     </update>
 
     <!-- 原：UPDATE auth_account SET status = 'LOCKED', failed_count = ?,
@@ -74,4 +96,30 @@
         VALUES (#{username}, #{success}, #{failReason}, #{ip}, #{traceId})
     </insert>
 
+    <insert id="insertLoginRecordWithToken">
+        INSERT INTO auth_login_record (username, success, fail_reason, ip, trace_id, token_id)
+        VALUES (#{username}, #{success}, #{failReason}, #{ip}, #{traceId}, #{tokenId})
+    </insert>
+
+    <resultMap id="loginRecordViewMap" type="com.lin.authservice.model.LoginRecordView">
+        <result column="login_time" property="loginTime"/>
+        <result column="success" property="success" javaType="boolean"/>
+        <result column="fail_reason" property="failReason"/>
+        <result column="token_id" property="tokenId"/>
+    </resultMap>
+
+    <select id="selectRecentRecords" resultMap="loginRecordViewMap">
+        SELECT login_time, success, fail_reason, token_id
+        FROM auth_login_record
+        WHERE username = #{username}
+        ORDER BY id DESC
+            LIMIT #{limit}
+    </select>
+
+    <update id="updatePassword">
+        UPDATE auth_account
+        SET password_hash = #{passwordHash},
+            password_expires_at = DATE_ADD(NOW(), INTERVAL 90 DAY)
+        WHERE username = #{username}
+    </update>
 </mapper>

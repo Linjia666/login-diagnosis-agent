@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>auth-demo 登录</title>
+    <style>
+        body { font-family: sans-serif; max-width: 420px; margin: 40px auto; }
+        input { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; box-sizing: border-box; }
+        button { padding: 8px 16px; margin-right: 8px; }
+        pre { background: #f4f4f4; padding: 10px; white-space: pre-wrap; word-break: break-all; }
+    </style>
+</head>
+<body>
+<h2>auth-demo 登录</h2>
+<label>用户名<input id="username" value="tokenuser"></label>
+<label>密码<input id="password" type="password" value="123456"></label>
+<button onclick="doLogin()">登录</button>
+<button onclick="doMe()">用令牌调 /me</button>
+<h3>改密</h3>
+<label>旧密码<input id="oldPassword" type="password"></label>
+<label>新密码<input id="newPassword" type="password"></label>
+<button onclick="doChange()">提交改密</button>
+<pre id="out">（结果显示在这里）</pre>
+<script>
+    let token = null;
+    const out = (o) => document.getElementById('out').textContent =
+        typeof o === 'string' ? o : JSON.stringify(o, null, 2);
+    async function doLogin() {
+        const r = await fetch('/api/auth/login', { method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ username: username.value, password: password.value }) });
+        const j = await r.json();
+        if (j.success) { token = j.token; }
+        out(j);
+    }
+    async function doMe() {
+        if (!token) { out('先登录拿到 token'); return; }
+        const r = await fetch('/api/auth/me', { headers: {'Authorization': 'Bearer ' + token} });
+        out({ httpStatus: r.status, body: await r.json() });
+    }
+    async function doChange() {
+        const r = await fetch('/api/auth/change-password', { method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ username: username.value,
+                oldPassword: oldPassword.value, newPassword: newPassword.value }) });
+        out(await r.json());
+    }
+</script>
+</body>
+</html>

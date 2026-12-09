@@ -20,3 +20,6 @@ mybatis:
   type-aliases-package: com.lin.authservice.model
   configuration:
     map-underscore-to-camel-case: true
+
+internal:
+  api-key: dev-internal-key
