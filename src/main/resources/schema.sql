@@ -94,3 +94,22 @@ CREATE TABLE IF NOT EXISTS tool_audit (
     error       VARCHAR(255) COMMENT 'ERROR 时的异常信息',
     created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) COMMENT '工具调用审计：经 Registry 的每次调用落一行';
+
+-- 登录失败事件接收表：auth-service 的 outbox 投递过来，Agent 侧先只落库（process_status 停在 RECEIVED）
+-- event_id 唯一：同一事件重复投递只会命中已有行，靠它做幂等去重
+CREATE TABLE IF NOT EXISTS login_event (
+                                           id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                           event_id VARCHAR(36) NOT NULL COMMENT '事件唯一 ID，与 auth 侧 outbox 一致，用于去重',
+    username VARCHAR(64) NOT NULL COMMENT '登录尝试的账号',
+    fail_reason VARCHAR(32) NOT NULL COMMENT '失败原因码',
+    token_id VARCHAR(36) NULL COMMENT '/me 路径携带的被校验令牌 ID',
+    trace_id VARCHAR(36) NULL COMMENT '链路 ID，可与 auth_login_record 对应',
+    occurred_at DATETIME NULL COMMENT '事件在 auth 侧的发生时间',
+    process_status VARCHAR(16) NOT NULL DEFAULT 'RECEIVED' COMMENT 'RECEIVED 已接收（本期到此为止）',
+    process_error VARCHAR(500) NULL COMMENT '后续处理失败时的错误信息',
+    task_id BIGINT NULL COMMENT '后续建单时关联的任务 ID，本期恒为 NULL',
+    received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Agent 收到事件的时间',
+    processed_at DATETIME NULL COMMENT '后续处理完成时间，本期恒为 NULL',
+    UNIQUE KEY uk_event_id (event_id),
+    KEY idx_user_time (username, received_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录失败事件接收表';

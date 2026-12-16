@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- login_event 表：登录失败事件的落地存储，本期只接收不处理 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.LoginEventMapper">
+
+    <!-- Map 结果映射：property 与列名同名，保证 JSON 里的 key 仍是数据库列名（与 tool_audit 等接口同口径） -->
+    <resultMap id="LoginEventMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="event_id" property="event_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="username" property="username" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="fail_reason" property="fail_reason" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="token_id" property="token_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="trace_id" property="trace_id" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <!-- 时间列统一映射成 java.time.LocalDateTime：java.sql.Timestamp 会被 Jackson 当成时间戳按 UTC 序列化，
+             库里 12:00 会输出成 "04:00:00.000+00:00"；LocalDateTime 没有时区概念，直接输出 "2026-12-10T12:00:00"，
+             与库里 DATETIME 读数一致，也和本工程其他接口的时间表示统一 -->
+        <result column="occurred_at" property="occurred_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="process_status" property="process_status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="process_error" property="process_error" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="task_id" property="task_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="received_at" property="received_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="processed_at" property="processed_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 事件落库：process_status 直接写常量 RECEIVED，本期不建单、不调模型 -->
+    <insert id="insertEvent">
+        INSERT INTO login_event
+            (event_id, username, fail_reason, token_id, trace_id, occurred_at, process_status)
+        VALUES
+            (#{eventId,jdbcType=VARCHAR}, #{username,jdbcType=VARCHAR}, #{failReason,jdbcType=VARCHAR},
+             #{tokenId,jdbcType=VARCHAR}, #{traceId,jdbcType=VARCHAR},
+             #{occurredAt,jdbcType=TIMESTAMP}, 'RECEIVED')
+    </insert>
+
+    <select id="selectByEventId" resultMap="LoginEventMap">
+        SELECT id, event_id, username, fail_reason, token_id, trace_id, occurred_at,
+               process_status, process_error, task_id, received_at, processed_at
+        FROM login_event
+        WHERE event_id = #{eventId}
+    </select>
+
+    <!-- 最近事件：收到时间倒序，同秒用 id 兜底，保证顺序稳定 -->
+    <select id="selectByUsername" resultMap="LoginEventMap">
+        SELECT id, event_id, username, fail_reason, token_id, trace_id, occurred_at,
+               process_status, process_error, task_id, received_at, processed_at
+        FROM login_event
+        WHERE username = #{username}
+        ORDER BY received_at DESC, id DESC
+            LIMIT #{limit}
+    </select>
+
+</mapper>

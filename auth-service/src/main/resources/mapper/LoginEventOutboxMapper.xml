@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 登录失败事件发件箱的 SQL：事务内入箱 + 发送器扫描/回写状态 -->
+<mapper namespace="com.lin.authservice.mapper.LoginEventOutboxMapper">
+
+    <!-- 全列枚举：时间列显式声明 LocalDateTime，不靠猜 -->
+    <resultMap id="LoginEventOutboxMap" type="com.lin.authservice.model.LoginEventOutbox">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="event_id" property="eventId" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="event_type" property="eventType" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="username" property="username" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="fail_reason" property="failReason" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="token_id" property="tokenId" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="trace_id" property="traceId" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="occurred_at" property="occurredAt" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="status" property="status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="retry_count" property="retryCount" javaType="int" jdbcType="INTEGER"/>
+        <result column="last_error" property="lastError" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="createdAt" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="delivered_at" property="deliveredAt" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 事件入箱：occurred_at 用 NOW()，与该条登录记录的 login_time 处于同一事务、同一时刻域 -->
+    <insert id="insertPending">
+        INSERT INTO login_event_outbox
+            (event_id, event_type, username, fail_reason, token_id, trace_id, occurred_at)
+        VALUES
+            (#{eventId,jdbcType=VARCHAR}, #{eventType,jdbcType=VARCHAR}, #{username,jdbcType=VARCHAR},
+             #{failReason,jdbcType=VARCHAR}, #{tokenId,jdbcType=VARCHAR}, #{traceId,jdbcType=VARCHAR}, NOW())
+    </insert>
+
+    <!-- 待投递队列：只取 PENDING，按 id 升序保证先发生先投递 -->
+    <select id="selectPending" resultMap="LoginEventOutboxMap">
+        SELECT id, event_id, event_type, username, fail_reason, token_id, trace_id,
+               occurred_at, status, retry_count, last_error, created_at, delivered_at
+        FROM login_event_outbox
+        WHERE status = 'PENDING'
+        ORDER BY id
+            LIMIT #{limit}
+    </select>
+
+    <!-- 投递成功：置 DELIVERED 并记时间；带 status = 'PENDING' 条件避免并发重复回写 -->
+    <update id="markDelivered">
+        UPDATE login_event_outbox
+        SET status = 'DELIVERED', delivered_at = NOW()
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <!-- 投递失败：RETRY_COUNT 与 STATUS 由调用方在 Java 里算好传入（不在 SQL 里自增后自引用），
+         last_error 已由调用方截断到 500 字符 -->
+    <update id="markFailed">
+        UPDATE login_event_outbox
+        SET retry_count = #{retryCount,jdbcType=INTEGER},
+            status = #{status,jdbcType=VARCHAR},
+            last_error = #{lastError,jdbcType=VARCHAR}
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+</mapper>

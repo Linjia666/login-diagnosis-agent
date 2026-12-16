@@ -36,3 +36,23 @@ issued_at DATETIME NOT NULL COMMENT '签发时间',
 expires_at DATETIME NOT NULL COMMENT '过期时间（签发 +2 小时）',
 issued_trace_id VARCHAR(36) NULL COMMENT '签发那次登录的 trace_id'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='令牌表';
+
+-- 登录失败事件发件箱：与 auth_login_record 在同一事务内写入，由定时发送器异步投递到 Agent。
+-- 事务发件箱模式的意义：登录主流程只依赖本地事务，网络故障/对端宕机不影响登录，失败靠重试兜底
+CREATE TABLE IF NOT EXISTS login_event_outbox (
+                                                   id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                                   event_id VARCHAR(36) NOT NULL COMMENT '事件唯一 ID（UUID），消费端据此去重',
+    event_type VARCHAR(32) NOT NULL DEFAULT 'LOGIN_FAILED' COMMENT '事件类型，本期只有 LOGIN_FAILED',
+    username VARCHAR(64) NOT NULL COMMENT '登录尝试的账号',
+    fail_reason VARCHAR(32) NOT NULL COMMENT '失败原因码',
+    token_id VARCHAR(36) NULL COMMENT '/me 路径携带的被校验令牌 ID',
+    trace_id VARCHAR(36) NOT NULL COMMENT '链路 ID，与 auth_login_record 对应',
+    occurred_at DATETIME NOT NULL COMMENT '事件发生时间（与该条登录记录同一时刻）',
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING 待投递 / DELIVERED 已投递 / DEAD 超过重试上限',
+    retry_count INT NOT NULL DEFAULT 0 COMMENT '已失败重试次数',
+    last_error VARCHAR(500) NULL COMMENT '最近一次失败原因（截断 500）',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    delivered_at DATETIME NULL COMMENT '投递成功时间',
+    UNIQUE KEY uk_event_id (event_id),
+    KEY idx_status_id (status, id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录失败事件发件箱（事务内写入，异步投递）';
