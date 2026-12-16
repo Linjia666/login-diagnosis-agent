@@ -49,5 +49,57 @@
         ORDER BY received_at DESC, id DESC
             LIMIT #{limit}
     </select>
+    <!-- 未处理事件：RECEIVED / CREATE_FAILED 且未挂任务，按 id 升序取前 limit 条（启动扫描与 reprocess 共用） -->
+    <select id="selectUnprocessed" resultMap="LoginEventMap">
+        SELECT id, event_id, username, fail_reason, token_id, trace_id, occurred_at,
+               process_status, process_error, task_id, received_at, processed_at
+        FROM login_event
+        WHERE process_status IN ('RECEIVED', 'CREATE_FAILED')
+          AND task_id IS NULL
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
+    <!-- 防风暴查询：同 username + 同 fail_reason 的事件里，找挂着未完结任务的那条 task_id
+         以 login_event 为索引联表核对 investigation_task 状态，不靠 problem 文本匹配 -->
+    <select id="selectActiveTaskId" resultType="java.lang.Long">
+        SELECT le.task_id
+        FROM login_event le
+        JOIN investigation_task t ON t.id = le.task_id
+        WHERE le.username = #{username}
+          AND le.fail_reason = #{failReason}
+          AND le.task_id IS NOT NULL
+          AND t.status NOT IN ('CONCLUDED', 'BUDGET_EXCEEDED')
+        ORDER BY le.id DESC
+        LIMIT 1
+    </select>
+
+    <!-- 建单成功（新建或复用已有任务）：置 TASK_CREATED、回填 task_id、清掉旧的建单失败信息 -->
+    <update id="markTaskCreated">
+        UPDATE login_event
+        SET process_status = 'TASK_CREATED',
+            task_id = #{taskId},
+            process_error = NULL,
+            processed_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <!-- 按规则不建单：置 IGNORED，记录处理时间 -->
+    <update id="markIgnored">
+        UPDATE login_event
+        SET process_status = 'IGNORED',
+            process_error = NULL,
+            processed_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <!-- 建单过程异常：置 CREATE_FAILED，记异常描述（调用方已截断 500） -->
+    <update id="markCreateFailed">
+        UPDATE login_event
+        SET process_status = 'CREATE_FAILED',
+            process_error = #{processError,jdbcType=VARCHAR},
+            processed_at = NOW()
+        WHERE id = #{id}
+    </update>
 
 </mapper>

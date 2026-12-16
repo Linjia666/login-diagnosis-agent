@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-// 登录失败事件的接收与查询：本期只落库（process_status 停在 RECEIVED），不建单、不调模型
+// 登录失败事件的接收与查询：落库后新事件（NEW）交给 LoginEventProcessor 异步做自动建单/忽略流转
 @Service
 @RequiredArgsConstructor
 public class LoginEventService {
@@ -21,6 +21,7 @@ public class LoginEventService {
     private static final Logger log = LoggerFactory.getLogger(LoginEventService.class);
 
     private final LoginEventMapper loginEventMapper;
+    private final LoginEventProcessor loginEventProcessor;
 
     // 接收结果：新事件 / 重复事件 / 冲突事件（同一 event_id 但内容不一致）
     public enum ReceiveResult {
@@ -46,7 +47,6 @@ public class LoginEventService {
         try {
             loginEventMapper.insertEvent(eventId, username, failReason, tokenId, traceId,
                     parseOccurredAt(occurredAt));
-            return ReceiveResult.NEW;
         } catch (DuplicateKeyException e) {
             // 插入瞬间被另一个请求抢先：重新查出来按已有事件判定
             Map<String, Object> raced = loginEventMapper.selectByEventId(eventId);
@@ -55,6 +55,15 @@ public class LoginEventService {
             }
             throw e;
         }
+        // 新事件落库成功后才触发自动处理（duplicate / conflict 不触发）；
+        // 异步提交到线程池，接收接口立即返回 200——建单可能调 LLM，不能堵住等 2xx 的发送器。
+        // 提交失败（如队列满）不影响接收结果，事件留在 RECEIVED 等 reprocess/启动扫描补处理
+        try {
+            loginEventProcessor.submitProcess(eventId);
+        } catch (Exception e) {
+            log.warn("事件异步处理提交失败 eventId={}：{}", eventId, e.getMessage());
+        }
+        return ReceiveResult.NEW;
     }
 
     // 按 eventId 查单条事件（不存在返回 null）

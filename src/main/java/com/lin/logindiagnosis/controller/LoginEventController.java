@@ -1,5 +1,6 @@
 package com.lin.logindiagnosis.controller;
 
+import com.lin.logindiagnosis.service.LoginEventProcessor;
 import com.lin.logindiagnosis.service.LoginEventService;
 import lombok.Data;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,13 +25,16 @@ import java.util.Map;
 public class LoginEventController {
 
     private final LoginEventService loginEventService;
+    private final LoginEventProcessor loginEventProcessor;
 
     // 内部鉴权密钥：与 auth-service 的 internal.api-key 同值，默认 dev-internal-key
     @Value("${events.internal-key:dev-internal-key}")
     private String internalKey;
 
-    public LoginEventController(LoginEventService loginEventService) {
+    public LoginEventController(LoginEventService loginEventService,
+                                LoginEventProcessor loginEventProcessor) {
         this.loginEventService = loginEventService;
+        this.loginEventProcessor = loginEventProcessor;
     }
 
     // 接收事件：403 密钥不符；400 关键字段缺失；200 新事件或重复事件；409 同 ID 不同内容
@@ -76,6 +80,17 @@ public class LoginEventController {
     public List<Map<String, Object>> findByUsername(@RequestParam String username,
                                                     @RequestParam(defaultValue = "10") int limit) {
         return loginEventService.findRecent(username, limit);
+    }
+
+    // 重处理未处理事件：扫描 RECEIVED / CREATE_FAILED 且未挂任务的事件重新套规则；同样校验 X-Internal-Key
+    // 返回 {"total":n,"task_created":a,"ignored":b,"create_failed":c}，幂等（task_id 非空一律跳过）
+    @PostMapping("/reprocess")
+    public ResponseEntity<Map<String, Object>> reprocess(
+            @RequestHeader(value = "X-Internal-Key", required = false) String key) {
+        if (key == null || !internalKey.equals(key)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "FORBIDDEN"));
+        }
+        return ResponseEntity.ok(loginEventProcessor.reprocessPending());
     }
 
     // 事件请求体：字段名与 auth-service 发送器一致（camelCase）
