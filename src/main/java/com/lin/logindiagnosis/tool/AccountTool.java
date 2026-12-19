@@ -1,7 +1,7 @@
 package com.lin.logindiagnosis.tool;
 
-import com.lin.logindiagnosis.data.FakeDataStore;
 import com.lin.logindiagnosis.model.Account;
+import com.lin.logindiagnosis.service.AuthInternalClient;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import lombok.RequiredArgsConstructor;
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class AccountTool {
 
-    private final FakeDataStore fakeDataStore;
+    private final AuthInternalClient authInternalClient;
 
     // @Tool 描述是写给模型看的“调用说明书”：什么时候必须调、参数给什么，都写清
     // 描述越明确，模型调用越稳定——这是工具进阶的第一课
@@ -25,7 +25,7 @@ public class AccountTool {
             return "参数错误：用户名不能为空";
         }
         try {
-            Account account = fakeDataStore.findByUsername(username.trim());
+            Account account = authInternalClient.findAccount(username);
             // 查无此人要明说：原来返回 null，模型不知道发生了什么；明说它才能如实转告用户
             if (account == null) {
                 return "未找到账号：" + username.trim();
@@ -36,6 +36,9 @@ public class AccountTool {
                     + "，状态：" + account.getStatus()
                     + "，密码是否过期：" + account.isPasswordExpired()
                     + "，令牌是否过期：" + account.isTokenExpired();
+        } catch (AuthInternalClient.AuthClientException e) {
+            // 失败返回中文错误证据文本，不抛异常、不编造账号状态
+            return "查询账号失败：" + e.getMessage();
         } catch (Exception e) {
             // 异常不外抛：一抛 Agent 循环就断了；返回错误说明，模型还能换办法或如实汇报
             return "查询账号失败：" + e.getMessage();

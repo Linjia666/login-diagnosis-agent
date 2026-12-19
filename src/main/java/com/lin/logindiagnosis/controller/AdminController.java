@@ -1,12 +1,13 @@
 package com.lin.logindiagnosis.controller;
 
-import com.lin.logindiagnosis.data.FakeDataStore;
+import com.lin.logindiagnosis.service.AuthInternalClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 // 模拟的“登录系统管理后台”：注意——这不是 Agent 的接口，是另一个系统的接口
@@ -17,12 +18,27 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AdminController {
 
-    private final FakeDataStore fakeDataStore;
+    private final AuthInternalClient authInternalClient;
 
-    // 管理员解锁：把账号状态改回 NORMAL，返回是否成功
+    // 管理员解锁：转发 auth-service 的 /api/admin/unlock，把 auth 的 success 映射为对外字段 unlocked
+    // 对外保持 username + unlocked 字段不变；失败时附带 error 错误信息，绝不假装解锁成功
     @PostMapping("/unlock")
     public Map<String, Object> unlock(@RequestParam String username) {
-        boolean ok = fakeDataStore.unlockAccount(username);
-        return Map.of("username", username, "unlocked", ok);
+        // 与客户端边界一致：回显和转发都用 trim 后的用户名
+        String name = username == null ? "" : username.trim();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("username", name);
+        try {
+            AuthInternalClient.UnlockResult unlockResult = authInternalClient.unlock(name);
+            result.put("unlocked", unlockResult.success());
+            if (!unlockResult.success()) {
+                result.put("error", unlockResult.message());
+            }
+        } catch (AuthInternalClient.AuthClientException | RuntimeException e) {
+            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            result.put("unlocked", false);
+            result.put("error", "解锁失败：" + reason);
+        }
+        return result;
     }
 }
