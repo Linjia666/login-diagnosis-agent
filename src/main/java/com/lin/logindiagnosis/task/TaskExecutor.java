@@ -18,6 +18,8 @@ import com.lin.logindiagnosis.runtime.ToolDefinition;
 import com.lin.logindiagnosis.runtime.ToolRegistry;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -30,27 +32,30 @@ import java.util.Map;
 @Service
 public class TaskExecutor {
 
+    private static final Logger log = LoggerFactory.getLogger(TaskExecutor.class);
+
     private final InvestigationTaskMapper taskMapper;
     private final InvestigationStepMapper stepMapper;
     private final TaskService taskService;
     private final ToolRegistry toolRegistry;
     private final PolicyGuard policyGuard;
-    private final StepJudge stepJudge;
-    private final TaskVerifier verifier;
-    private final InvestigationPlanner planner;
+    private final ChatModel chatModel;
+    private final PlaybookEvidenceGuard evidenceGuard;
 
-    // 裁判和验收员都用注入的 ChatModel 现场组装；工具一律走 Registry，调用前先过 Guard
+    // 模型客户端注入后按执行线程现场组装 AiServices 代理：
+    // LangChain4j 的 AiServices 代理内部 guardrail 缓存是非线程安全 HashMap，多个任务并发执行时共享实例会抛
+    // ConcurrentModificationException（任务 78 并发复现），所以每个 execute/resume/收尾各自创建，避免跨线程共享
     public TaskExecutor(InvestigationTaskMapper taskMapper, InvestigationStepMapper stepMapper,
                         TaskService taskService,
-                        ToolRegistry toolRegistry, PolicyGuard policyGuard, ChatModel chatModel) {
+                        ToolRegistry toolRegistry, PolicyGuard policyGuard, ChatModel chatModel,
+                        PlaybookEvidenceGuard evidenceGuard) {
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
         this.taskService = taskService;
         this.toolRegistry = toolRegistry;
         this.policyGuard = policyGuard;
-        this.stepJudge = AiServices.create(StepJudge.class, chatModel);
-        this.verifier = AiServices.create(TaskVerifier.class, chatModel);
-        this.planner = AiServices.create(InvestigationPlanner.class, chatModel);
+        this.chatModel = chatModel;
+        this.evidenceGuard = evidenceGuard;
     }
 
     // 执行一个任务：一轮一步，每轮从库里取下一个 PENDING 步，直到取完、被裁判叫停、或撞上人工步
@@ -64,6 +69,8 @@ public class TaskExecutor {
             return taskService.getTaskDetail(taskId);
         }
         String target = (String) task.get("target_username");
+        // 本次执行独占的裁判代理（避免多任务并发共享 AiServices 代理触发 CME）
+        StepJudge stepJudge = AiServices.create(StepJudge.class, chatModel);
 
         // 契约按开局时的计划快照立约（允许工具集以开局为准，执行期不扩）
         List<Map<String, Object>> planSnapshot = stepMapper.selectPendingByTaskId(taskId);
@@ -170,6 +177,9 @@ public class TaskExecutor {
             budget.consumeModelCall();
             StepJudgment judgment = stepJudge.judge(action, expected, evidence,
                     digest.toString(), remaining.toString(), toolCatalog.toString());
+            // 证据护栏：剧本步骤的 evidence 明确含关键事实而裁判 finding 矛盾时，以代码校验为准并覆盖（落库与 digest 同源修正）
+            evidenceGuard.enforce((String) task.get("plan_source"), taskId,
+                    ((Number) step.get("seq")).intValue(), toolName, expected, evidence, judgment);
             updateStep(stepId, "DONE", evidence, judgment.getFinding());
             digest.append("第").append(step.get("seq")).append("步：").append(judgment.getFinding()).append("；");
 
@@ -244,8 +254,10 @@ public class TaskExecutor {
         // 2）进入验收：重新查一次账号状态——这是新证据，不许拿旧证据充数；同样经 Registry 调用
         taskService.updateStatus(taskId, "VERIFYING");
         String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.forTask(taskId, target));
-        // 3）验收判断：全过程的判断摘要 + 复查新证据，一起交给验收员
+        // 3）验收判断：全过程的判断摘要 + 复查新证据，一起交给验收员（本次调用独享代理）
+        TaskVerifier verifier = AiServices.create(TaskVerifier.class, chatModel);
         VerificationResult result = verifier.verify(problem, buildDigest(taskId), freshEvidence);
+        result = guardVerificationResult(taskId, task, result);
 
         // 4）复查本身也是一步，追加进证据链，结论可回放
         appendStep(taskId, "复查验证", "queryAccount", "确认问题是否已解决",
@@ -346,7 +358,8 @@ public class TaskExecutor {
     private void replanRemaining(long taskId, String problem, String target, StringBuilder digest) {
         stepMapper.skipPendingNonHuman(taskId);
 
-        // 把已查明的事实塞进问题里，计划员只规划没查过的后续步
+        // 把已查明的事实塞进问题里，计划员只规划没查过的后续步（本次重规划独享代理）
+        InvestigationPlanner planner = AiServices.create(InvestigationPlanner.class, chatModel);
         InvestigationPlan newPlan = planner.plan(
                 problem + "。已查明的事实：" + digest + "。只规划尚未查过的后续步骤，不要重复已完成的查询。",
                 target);
@@ -383,6 +396,21 @@ public class TaskExecutor {
         digest.append("（REPLAN 完成：新排 ").append(fresh.size()).append(" 步）；");
     }
 
+    // 收尾验收结果护栏：剧本任务要求的关键事实未被证据确认时，不许判为“已定位根因/已解决”（防误放证据不足任务）
+    private VerificationResult guardVerificationResult(long taskId, Map<String, Object> task,
+                                                       VerificationResult result) {
+        List<String> missing = evidenceGuard.findUnconfirmedFacts(
+                (String) task.get("plan_source"), stepMapper.selectByTaskId(taskId));
+        if (missing.isEmpty()) {
+            return result;
+        }
+        log.warn("证据护栏拦截收尾：taskId={} playbook={} 未确认关键事实={} LLM结论={}",
+                taskId, task.get("plan_source"), missing, result.getConclusion());
+        return new VerificationResult(false,
+                "证据不足：未确认剧本关键事实（" + String.join("；", missing) + "），根因证据未覆盖。",
+                "补充核查未确认的剧本关键事实后再下结论");
+    }
+
     // 收尾核对：三类必备证据里第一个还没查过的工具名，齐了返回 null
     // DENIED 也算"有"：被守卫拒过的步重试只会再被拒，避免在收尾处反复补同一步
     private String findMissingEvidenceToolAtClose(long taskId) {
@@ -402,8 +430,10 @@ public class TaskExecutor {
         taskService.updateStatus(taskId, "VERIFYING");
         String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.forTask(taskId, target));
         // 摘要尾部注明无人工环节，触发验收员的诊断收尾口径（TaskVerifier 规则 4）
+        TaskVerifier verifier = AiServices.create(TaskVerifier.class, chatModel);
         VerificationResult result = verifier.verify((String) task.get("problem"),
                 digest + "（本任务无人工处理环节，按诊断收尾口径验收。）", freshEvidence);
+        result = guardVerificationResult(taskId, task, result);
         appendStep(taskId, "复查验证", "queryAccount", "确认问题是否已解决",
                 freshEvidence, result.isResolved() ? "收尾验收通过：根因已定位" : "收尾验收未通过：证据不足以定位根因", "DONE");
         if (result.isResolved()) {
