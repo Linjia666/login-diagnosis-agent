@@ -1,0 +1,164 @@
+/* 全局基础样式：不依赖任何主题变量，保持浅色控制台风格 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: #f4f6fa;
+  color: #1f2937;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 24px;
+  height: 52px;
+  background: #111827;
+  color: #f9fafb;
+}
+
+.app-header .brand {
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.app-header .nav {
+  display: flex;
+  gap: 8px;
+}
+
+.app-header .nav-link {
+  color: #d1d5db;
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+
+.app-header .nav-link:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.app-header .nav-link.router-link-active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.app-main {
+  flex: 1;
+  padding: 16px 24px 32px;
+  min-width: 0;
+}
+
+/* 状态条 */
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 8px 24px;
+  background: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 13px;
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background: #9ca3af;
+}
+
+.status-item.up .status-dot {
+  background: #16a34a;
+}
+
+.status-item.down .status-dot {
+  background: #dc2626;
+}
+
+.status-item.down .status-text {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.status-item.checking .status-text {
+  color: #6b7280;
+}
+
+.status-detail {
+  color: #6b7280;
+  font-size: 12px;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-note {
+  margin-left: auto;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+/* 通用文本换行，防止长 evidence / conclusion 撑爆页面 */
+.text-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  margin: 0;
+  line-height: 1.6;
+}
+
+.muted {
+  color: #6b7280;
+}
+
+.mono {
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+}
+
+.section-card {
+  margin-bottom: 16px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.el-card__header {
+  padding: 12px 16px;
+}
+
+.el-card__body {
+  padding: 16px;
+}
