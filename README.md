@@ -35,7 +35,7 @@ CREATED → PLANNING → INVESTIGATING → WAITING_HUMAN → VERIFYING → CONCL
 - Java 17 / Spring Boot 3.5.7
 - LangChain4j 1.1.0（AiServices、工具调用、RAG、ChatMemoryStore、ChatModelListener）
 - 智谱 GLM：glm-4-flash（对话 / 诊断 / 提炼 / 计划 / 验收）、embedding-3（向量化），经 OpenAI 兼容接口接入
-- MySQL 8（记忆与排查任务持久化，JdbcTemplate）
+- MySQL 8 + MyBatis（XML Mapper；主工程库 `login_agent` 存记忆与排查任务，登录系统真源在 auth-service 的 `auth_demo` 库）
 - Spring Mail（SMTP 邮件通知）
 - Lombok、JUnit 5
 
@@ -47,7 +47,11 @@ CREATED → PLANNING → INVESTIGATING → WAITING_HUMAN → VERIFYING → CONCL
 | POST /api/tasks/{id}/execute | 执行任务：按计划逐步取证，遇人工步挂起                       |
 | POST /api/tasks/{id}/resume  | 人工处理回执：触发复查验收，生成结论与未完成事项并收尾       |
 | GET /api/tasks/{id}          | 任务详情：状态、结论、全部步骤的证据链                       |
-| POST /api/admin/unlock       | 管理员解锁账号——代表运维在另一个系统中的操作，不属于 Agent 能力 |
+| POST /api/admin/unlock       | 管理员解锁账号——转发 auth-service 的 `/api/admin/unlock`，对外保持 `username` + `unlocked`；auth 不可达时返回 `unlocked=false` 与错误信息 |
+| POST /api/events/login-failed | 接收 auth-service 投递的登录失败事件（需 `X-Internal-Key`），按 `eventId` 去重并触发自动建单/忽略规则 |
+| GET /api/events/{eventId}    | 按事件 ID 查询处理状态                                       |
+| GET /api/events              | 按 `username` 查询最近事件列表（可选 `limit`，默认 10）      |
+| POST /api/events/reprocess   | 重扫未处理事件（幂等，需 `X-Internal-Key`）                   |
 | POST /api/ask                | 主管统一入口：`{"question": "lisi为什么登录失败？按手册锁定后怎么处理"}`，自动分诊并汇总 |
 | POST /api/diagnose           | 直连诊断：`{"sessionId": "s1", "question": "帮我看看 lisi 为什么登录失败"}`，返回结构化诊断 JSON |
 | GET /api/diagnose/stream     | 流式诊断（SSE）                                              |
@@ -57,27 +61,33 @@ CREATED → PLANNING → INVESTIGATING → WAITING_HUMAN → VERIFYING → CONCL
 
 ## 运行
 
-前置：本机 MySQL 已启动，并建库 `login_agent`（表由 schema.sql 在启动时自动创建）。
+前置：
+- 本机 MySQL 已启动，并建库 `login_agent` 与 `auth_demo`（表由各自 `schema.sql` 在启动时自动创建）。
+- 问答线使用 MCP Server 时，先打包独立 MCP Server：`mvn -f mcp-server/pom.xml clean package`（默认路径 `mcp-server/target/login-mcp-server-1.0.0.jar`，可用配置 `mcp.server.jar` 覆盖）。
 
 设置环境变量（密钥一律不进代码、不进仓库）：
 
 - `BIGMODEL_API_KEY`：智谱开放平台 API Key
 - `QQ_MAIL_AUTH_CODE`：QQ 邮箱 SMTP 授权码（仅邮件通知功能需要）
 
-启动：
+启动两个服务：
 
 ```
+# 登录系统服务（8082，库 auth_demo）
+cd auth-service && mvn spring-boot:run
+
+# 主工程（8081，库 login_agent）；回到仓库根目录执行
 mvn spring-boot:run
 ```
 
-服务运行在 8081 端口，可用项目根目录的 diagnose.http 直接发送示例请求。
+`/api/admin/unlock` 会转发到 auth-service，闭环演示时两个服务都需运行；`auth.base-url` 默认 `http://localhost:8082`，可用环境变量 `AUTH_BASE_URL` 覆盖。`.http` 草稿文件已移出仓库并加入 `.gitignore`。
 
 ## 测试与评测
 
-- 工具层单元测试 7 个（JUnit 5），覆盖锁定、令牌过期、密码过期、查无此人、参数校验等场景，全部通过
-- Agent 评测集 10 条（不同问法与口吻），诊断结论通过率 10/10（2026-12-04 实测）
-- 闭环任务端到端实测：以锁定账号 lisi 提单，计划生成 → 三步取证 → 人工关口挂起 → 模拟管理员解锁 → 回执复查（状态恢复 NORMAL）→ CONCLUDED，结论与未完成事项正确落库（2026-12-04 实测）
+- 当前仓库仅保留 Spring Boot 上下文加载测试（`LoginDiagnosisAgentApplicationTests`）；原工具层 7 个单元测试随 `FakeDataStore` 退役删除
+- Agent 评测集 10 条（2026-12-04 内存假数据时期实测）：诊断结论通过率 10/10
+- 登录系统切到 auth-service 真实数据后的全流程演示（自动建单、解锁闭环、令牌/密码过期、问答线与降级）见 `docs/路线图三期收口记录.md`
 
 ## 数据说明
 
-被诊断的登录系统数据当前为内存模拟（账号表 + 登录日志，接口与真实数据库查询一致，后续可替换为 MySQL / Redis）；Agent 自身的数据（对话快照、长期记忆、排查任务与步骤）已真实持久化在 MySQL 中。
+登录系统数据由独立 `auth-service`（8082，库 `auth_demo`）真实持久化：账号、登录记录、令牌与登录失败事件均走 MySQL，主工程不直连 `auth_demo`——问答线经 MCP Server、任务线与解锁经 `AuthInternalClient` 调用 auth 的 HTTP 接口；模拟种子 `FakeDataStore` 已退役。Agent 自身的数据（对话快照、长期记忆、排查任务与步骤、登录事件）持久化在 `login_agent` 库中。
