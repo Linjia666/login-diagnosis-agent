@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- model_config 表：模型配置读写；密文列只由服务端解密或原样复制 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.ModelConfigMapper">
+
+    <!-- Map 结果映射：property 与列名同名（snake_case），接口输出字段与表列一致 -->
+    <resultMap id="ModelConfigMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="name" property="name" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="provider" property="provider" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="base_url" property="base_url" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="model_name" property="model_name" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="api_key_cipher" property="api_key_cipher" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+        <result column="version" property="version" javaType="java.lang.Integer" jdbcType="INTEGER"/>
+        <result column="active" property="active" javaType="java.lang.Boolean" jdbcType="BOOLEAN"/>
+        <result column="created_by" property="created_by" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="created_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="updated_at" property="updated_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <sql id="allColumns">
+        id, name, provider, base_url, model_name, api_key_cipher, version, active,
+        created_by, created_at, updated_at
+    </sql>
+
+    <select id="selectAll" resultMap="ModelConfigMap">
+        SELECT <include refid="allColumns"/>
+        FROM model_config
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectById" resultMap="ModelConfigMap">
+        SELECT <include refid="allColumns"/>
+        FROM model_config
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectActive" resultMap="ModelConfigMap">
+        SELECT <include refid="allColumns"/>
+        FROM model_config
+        WHERE active = 1
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="countAll" resultType="int">
+        SELECT COUNT(*) FROM model_config
+    </select>
+
+    <!-- 新增：version=1、active=0 由 SQL 常量写入，主键回填到 param.id -->
+    <insert id="insertConfig" parameterType="map" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO model_config
+            (name, provider, base_url, model_name, api_key_cipher, version, active, created_by)
+        VALUES
+            (#{name,jdbcType=VARCHAR}, #{provider,jdbcType=VARCHAR}, #{baseUrl,jdbcType=VARCHAR},
+             #{modelName,jdbcType=VARCHAR}, #{apiKeyCipher,jdbcType=LONGVARCHAR}, 1, 0, #{createdBy,jdbcType=VARCHAR})
+    </insert>
+
+    <!-- 编辑：密文整体覆盖（调用方决定保留旧密文还是写新密文），version 自增 1 -->
+    <update id="updateConfig">
+        UPDATE model_config
+        SET name = #{name,jdbcType=VARCHAR},
+            provider = #{provider,jdbcType=VARCHAR},
+            base_url = #{baseUrl,jdbcType=VARCHAR},
+            model_name = #{modelName,jdbcType=VARCHAR},
+            api_key_cipher = #{apiKeyCipher,jdbcType=LONGVARCHAR},
+            version = version + 1
+        WHERE id = #{id}
+    </update>
+
+    <update id="clearActive">
+        UPDATE model_config SET active = 0 WHERE active = 1
+    </update>
+
+    <update id="setActive">
+        UPDATE model_config SET active = 1 WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM model_config WHERE id = #{id}
+    </delete>
+
+</mapper>

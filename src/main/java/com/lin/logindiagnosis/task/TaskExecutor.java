@@ -9,6 +9,7 @@ import com.lin.logindiagnosis.model.InvestigationPlan;
 import com.lin.logindiagnosis.model.PlannedStep;
 import com.lin.logindiagnosis.model.StepJudgment;
 import com.lin.logindiagnosis.model.VerificationResult;
+import com.lin.logindiagnosis.modelconfig.ModelRuntime;
 import com.lin.logindiagnosis.runtime.ExecutionBudget;
 import com.lin.logindiagnosis.runtime.GuardResult;
 import com.lin.logindiagnosis.runtime.PolicyGuard;
@@ -39,22 +40,22 @@ public class TaskExecutor {
     private final TaskService taskService;
     private final ToolRegistry toolRegistry;
     private final PolicyGuard policyGuard;
-    private final ChatModel chatModel;
+    private final ModelRuntime modelRuntime;
     private final PlaybookEvidenceGuard evidenceGuard;
 
-    // 模型客户端注入后按执行线程现场组装 AiServices 代理：
-    // LangChain4j 的 AiServices 代理内部 guardrail 缓存是非线程安全 HashMap，多个任务并发执行时共享实例会抛
-    // ConcurrentModificationException（任务 78 并发复现），所以每个 execute/resume/收尾各自创建，避免跨线程共享
+    // 模型客户端不再直接注入固定 Bean：执行/恢复/收尾时按任务绑定的 model_config_id/model_version 从 ModelRuntime 取
+    // 切换/回滚只影响之后新建任务；在途或等待人工的任务始终用建单时绑定的配置
+    // LangChain4j 的 AiServices 代理内部缓存非线程安全（并发 CME），每次执行/验收/重规划仍各自新建代理
     public TaskExecutor(InvestigationTaskMapper taskMapper, InvestigationStepMapper stepMapper,
                         TaskService taskService,
-                        ToolRegistry toolRegistry, PolicyGuard policyGuard, ChatModel chatModel,
+                        ToolRegistry toolRegistry, PolicyGuard policyGuard, ModelRuntime modelRuntime,
                         PlaybookEvidenceGuard evidenceGuard) {
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
         this.taskService = taskService;
         this.toolRegistry = toolRegistry;
         this.policyGuard = policyGuard;
-        this.chatModel = chatModel;
+        this.modelRuntime = modelRuntime;
         this.evidenceGuard = evidenceGuard;
     }
 
@@ -69,6 +70,8 @@ public class TaskExecutor {
             return taskService.getTaskDetail(taskId);
         }
         String target = (String) task.get("target_username");
+        // 本次执行使用任务绑定的模型配置（不随当前生效配置切换变化）；历史任务未记录绑定则回退当前生效
+        ChatModel chatModel = modelRuntime.chatModelForTask(task);
         // 本次执行独占的裁判代理（避免多任务并发共享 AiServices 代理触发 CME）
         StepJudge stepJudge = AiServices.create(StepJudge.class, chatModel);
 
@@ -227,7 +230,7 @@ public class TaskExecutor {
                     // 采纳：先记名额和模型账，再整体重排剩余计划
                     replanUsed = true;
                     budget.consumeModelCall();
-                    replanRemaining(taskId, (String) task.get("problem"), target, digest);
+                    replanRemaining(taskId, (String) task.get("problem"), target, digest, chatModel);
                     digest.append("（裁判在第").append(step.get("seq")).append("步后触发 REPLAN，理由：")
                             .append(judgment.getReason()).append("）；");
                 }
@@ -235,7 +238,7 @@ public class TaskExecutor {
         }
 
         // 计划步全部跑完（或被叫停）：当场收尾验收——无人工步可等的任务不许永停在 VERIFYING
-        return closeOut(taskId, task, target, digest.toString());
+        return closeOut(taskId, task, target, digest.toString(), chatModel);
     }
 
     // 恢复一个挂起的任务：人工回执 → 复查验证 → 出结论收尾（没解决就再挂起，循环回到人工关口）
@@ -247,6 +250,8 @@ public class TaskExecutor {
         }
         String target = (String) task.get("target_username");
         String problem = (String) task.get("problem");
+        // 恢复执行同样按任务绑定的模型配置解析，不受当前生效配置切换影响
+        ChatModel chatModel = modelRuntime.chatModelForTask(task);
 
         // 1）人工步置 DONE：resume 这个调用本身就是回执
         stepMapper.markWaitingHumanDone(taskId);
@@ -355,7 +360,8 @@ public class TaskExecutor {
     // REPLAN 落地：剩余工具步整体作废（标 SKIPPED 留痕，人工步不动），按已查明的事实让计划员重新规划
     // 新步过滤三道：人工步不要（原人工步还在）、已查过的工具不重复排、未登记的工具丢弃
     // 落位：有人等着的人工步就插在它前面（顺延腾位），没有就接在最大序号之后
-    private void replanRemaining(long taskId, String problem, String target, StringBuilder digest) {
+    private void replanRemaining(long taskId, String problem, String target, StringBuilder digest,
+                                 ChatModel chatModel) {
         stepMapper.skipPendingNonHuman(taskId);
 
         // 把已查明的事实塞进问题里，计划员只规划没查过的后续步（本次重规划独享代理）
@@ -426,7 +432,8 @@ public class TaskExecutor {
     // 收尾验收：没有人工步可等的任务在 execute 末尾当场验收，堵住"永停 VERIFYING、结论永空"的缺口
 // 流程与 resume 的验收段同口径：复查取新证据（经 Registry，审计行 step_id 为空）→ 验收员判断 → 落结论
 // 认可 → CONCLUDED；不认可 → 追加一条人工步转 WAITING_HUMAN，接回 resume 的现成闭环
-    private Map<String, Object> closeOut(long taskId, Map<String, Object> task, String target, String digest) {
+    private Map<String, Object> closeOut(long taskId, Map<String, Object> task, String target,
+                                         String digest, ChatModel chatModel) {
         taskService.updateStatus(taskId, "VERIFYING");
         String freshEvidence = toolRegistry.execute("queryAccount", ToolCallContext.forTask(taskId, target));
         // 摘要尾部注明无人工环节，触发验收员的诊断收尾口径（TaskVerifier 规则 4）

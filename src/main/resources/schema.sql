@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS investigation_task (
     conclusion TEXT COMMENT '核查后的最终结论',
     open_items TEXT COMMENT '未完成事项，无则填无',
     plan_source VARCHAR(64) COMMENT '计划来源：PLAYBOOK:剧本编号=剧本计划，LLM_FREE=模型自由计划',
+    model_config_id BIGINT NULL COMMENT '建单时绑定的模型配置 id（历史任务为空）',
+    model_version INT NULL COMMENT '建单时绑定的模型配置版本（历史任务为空）',
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -113,3 +115,49 @@ CREATE TABLE IF NOT EXISTS login_event (
     UNIQUE KEY uk_event_id (event_id),
     KEY idx_user_time (username, received_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录失败事件接收表';
+
+-- 对话模型配置表：api_key 只存密文（AES-GCM，主密钥在环境变量 MODEL_CONFIG_MASTER_KEY），接口永不返回密文与明文
+CREATE TABLE IF NOT EXISTS model_config (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL COMMENT '配置名称',
+    provider VARCHAR(30) NOT NULL COMMENT '供应商标识：zhipu/deepseek/qwen/openai/ollama',
+    base_url VARCHAR(255) NOT NULL COMMENT 'OpenAI 兼容接口基础地址',
+    model_name VARCHAR(100) NOT NULL COMMENT '模型名',
+    api_key_cipher TEXT NOT NULL COMMENT 'API Key 密文：v1:Base64(IV||密文)',
+    version INT NOT NULL DEFAULT 1 COMMENT '配置版本，每次编辑递增（切换不改版本）',
+    active TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否当前生效配置',
+    created_by VARCHAR(50) NOT NULL COMMENT '创建人（本地演示固定 local-admin）',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_active (active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对话模型配置表';
+
+-- 模型切换历史表：每次设为当前（含回滚）落一行，供追溯与回滚
+CREATE TABLE IF NOT EXISTS model_switch_history (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    from_config_id BIGINT NULL COMMENT '切换前配置 id（首次切换可能为空）',
+    to_config_id BIGINT NOT NULL COMMENT '切换后配置 id',
+    operator VARCHAR(50) NOT NULL COMMENT '操作人（本地演示固定 local-admin）',
+    reason VARCHAR(500) NULL COMMENT '切换/回滚原因',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型切换历史表';
+
+-- 存量库兼容：investigation_task 补 model_config_id / model_version 两列（幂等，不删表不改旧列）
+SET @col_model_config = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'investigation_task' AND COLUMN_NAME = 'model_config_id');
+SET @ddl_model_config = IF(@col_model_config = 0,
+    'ALTER TABLE investigation_task ADD COLUMN model_config_id BIGINT NULL COMMENT ''建单时绑定的模型配置 id（历史任务为空）''',
+    'SELECT 1');
+PREPARE stmt_model_config FROM @ddl_model_config;
+EXECUTE stmt_model_config;
+DEALLOCATE PREPARE stmt_model_config;
+
+SET @col_model_version = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'investigation_task' AND COLUMN_NAME = 'model_version');
+SET @ddl_model_version = IF(@col_model_version = 0,
+    'ALTER TABLE investigation_task ADD COLUMN model_version INT NULL COMMENT ''建单时绑定的模型配置版本（历史任务为空）''',
+    'SELECT 1');
+PREPARE stmt_model_version FROM @ddl_model_version;
+EXECUTE stmt_model_version;
+DEALLOCATE PREPARE stmt_model_version;

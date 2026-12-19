@@ -9,6 +9,7 @@ import GlobalStatusBar from './components/GlobalStatusBar.vue'
       <nav class="nav">
         <router-link to="/login-lab" class="nav-link">登录测试台</router-link>
         <router-link to="/tasks" class="nav-link">Agent 任务看板</router-link>
+        <router-link to="/model-settings" class="nav-link">模型设置</router-link>
       </nav>
     </header>
     <GlobalStatusBar />

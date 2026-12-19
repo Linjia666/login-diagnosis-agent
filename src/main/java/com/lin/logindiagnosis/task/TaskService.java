@@ -6,7 +6,7 @@ import com.lin.logindiagnosis.mapper.InvestigationTaskMapper;
 import com.lin.logindiagnosis.mapper.ToolAuditMapper;
 import com.lin.logindiagnosis.model.InvestigationPlan;
 import com.lin.logindiagnosis.model.PlannedStep;
-import dev.langchain4j.model.chat.ChatModel;
+import com.lin.logindiagnosis.modelconfig.ModelRuntime;
 import dev.langchain4j.service.AiServices;
 import org.springframework.stereotype.Service;
 import com.lin.logindiagnosis.playbook.PlaybookMatch;
@@ -26,27 +26,35 @@ public class TaskService {
     private final InvestigationTaskMapper taskMapper;
     private final InvestigationStepMapper stepMapper;
     private final ToolAuditMapper toolAuditMapper;
-    private final InvestigationPlanner planner;
     private final PlaybookSelector playbookSelector;
+    // 任务绑定模型：建单时取当前生效快照（id/version/对话模型），规划与后续执行都用这份绑定
+    private final ModelRuntime modelRuntime;
 
 
     public TaskService(InvestigationTaskMapper taskMapper, InvestigationStepMapper stepMapper,
-                       ToolAuditMapper toolAuditMapper, ChatModel chatModel, PlaybookSelector playbookSelector) {
+                       ToolAuditMapper toolAuditMapper, ModelRuntime modelRuntime,
+                       PlaybookSelector playbookSelector) {
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
         this.toolAuditMapper = toolAuditMapper;
-        this.planner = AiServices.create(InvestigationPlanner.class, chatModel);
         this.playbookSelector = playbookSelector;
+        this.modelRuntime = modelRuntime;
     }
 
 
     // 创建任务并生成计划：建任务行 → 让模型定计划 → 计划逐步落库 → 状态推进到 INVESTIGATING
     public Map<String, Object> createTaskWithPlan(String userId, String targetUsername, String problem) {
+        // 建单快照：建单时捕获当前生效配置，写入任务绑定列（model_config_id/model_version）
+        // 热切换只影响之后新建的任务；本任务规划与执行都按这份绑定，不随当前配置变化
+        ModelRuntime.ActiveState binding = modelRuntime.currentActive();
+
         // 1）先落任务行，拿到自增任务号（主键由 useGeneratedKeys 回填到入参 Map）
         Map<String, Object> taskParam = new HashMap<>();
         taskParam.put("userId", userId);
         taskParam.put("targetUsername", targetUsername);
         taskParam.put("problem", problem);
+        taskParam.put("modelConfigId", binding.configId());
+        taskParam.put("modelVersion", binding.version());
         taskMapper.insertTask(taskParam);
         long taskId = ((Number) taskParam.get("id")).longValue();
 
@@ -60,7 +68,9 @@ public class TaskService {
             plan = match.get().plan();
             planSource = "PLAYBOOK:" + match.get().playbookId();
         } else {
-            plan = planner.plan(problem, targetUsername);
+            // 每次规划现建代理：AiServices 内部缓存非线程安全，避免并发建单时共享实例触发 CME
+            // 计划员用建单时捕获的绑定快照模型，不读运行时的最新 active
+            plan = AiServices.create(InvestigationPlanner.class, binding.chatModel()).plan(problem, targetUsername);
             planSource = "LLM_FREE";
         }
         taskMapper.updatePlanSource(planSource, taskId);

@@ -249,6 +249,18 @@ onBeforeUnmount(() => {
           </el-tag>
         </div>
         <div class="meta-row">
+          <span class="meta-label">模型绑定</span>
+          <span class="meta-value">
+            <template v-if="detail.model_config_id !== null && detail.model_config_id !== undefined">
+              <span class="mono">{{ detail.model_config_name || '配置#' + detail.model_config_id }}</span>
+              <span class="muted">
+                （config_id={{ detail.model_config_id }} · v{{ detail.model_version ?? '未记录' }}）
+              </span>
+            </template>
+            <span v-else class="muted">未记录（历史任务）</span>
+          </span>
+        </div>
+        <div class="meta-row">
           <span class="meta-label">提单人</span>
           <span class="meta-value">{{ detail.user_id }}</span>
         </div>

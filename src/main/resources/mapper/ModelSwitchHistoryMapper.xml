@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- model_switch_history 表：模型切换历史与回滚定位 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.ModelSwitchHistoryMapper">
+
+    <!-- 历史列表映射：带 from/to 配置名称（配置被删时名称可为空，LEFT JOIN 保留历史行） -->
+    <resultMap id="SwitchHistoryMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="from_config_id" property="from_config_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="from_config_name" property="from_config_name" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="to_config_id" property="to_config_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="to_config_name" property="to_config_name" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="operator" property="operator" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="reason" property="reason" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="created_at" property="created_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 最近一条切换记录：只映射回滚所需三列 -->
+    <resultMap id="SwitchEdgeMap" type="java.util.Map">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="from_config_id" property="from_config_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="to_config_id" property="to_config_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+    </resultMap>
+
+    <insert id="insertHistory" parameterType="map" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO model_switch_history (from_config_id, to_config_id, operator, reason)
+        VALUES (#{fromConfigId,jdbcType=BIGINT}, #{toConfigId,jdbcType=BIGINT},
+                #{operator,jdbcType=VARCHAR}, #{reason,jdbcType=VARCHAR})
+    </insert>
+
+    <select id="selectHistory" resultMap="SwitchHistoryMap">
+        SELECT h.id, h.from_config_id, f.name AS from_config_name,
+               h.to_config_id, t.name AS to_config_name,
+               h.operator, h.reason, h.created_at
+        FROM model_switch_history h
+        LEFT JOIN model_config f ON f.id = h.from_config_id
+        LEFT JOIN model_config t ON t.id = h.to_config_id
+        ORDER BY h.id DESC
+    </select>
+
+    <select id="selectLatest" resultMap="SwitchEdgeMap">
+        SELECT id, from_config_id, to_config_id
+        FROM model_switch_history
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+</mapper>

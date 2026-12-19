@@ -6,16 +6,15 @@ import com.lin.logindiagnosis.agent.MemoryExtractor;
 import com.lin.logindiagnosis.agent.SupervisorAgent;
 import com.lin.logindiagnosis.memory.SummarizingChatMemory;
 import com.lin.logindiagnosis.memory.store.JdbcChatMemoryStore;
-import com.lin.logindiagnosis.observe.TracingChatModelListener;
+import com.lin.logindiagnosis.modelconfig.DynamicChatModel;
+import com.lin.logindiagnosis.modelconfig.ModelRuntime;
 import com.lin.logindiagnosis.rag.KeywordContentRetriever;
 import com.lin.logindiagnosis.tool.AgentTools;
 import com.lin.logindiagnosis.tool.MemoryTool;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
-import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
-import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import dev.langchain4j.rag.DefaultRetrievalAugmentor;
 import dev.langchain4j.rag.content.aggregator.DefaultContentAggregator;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
@@ -23,9 +22,7 @@ import dev.langchain4j.service.AiServices;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import com.lin.logindiagnosis.observe.ModelLogListener;
 import dev.langchain4j.mcp.McpToolProvider;
-import java.util.List;
 import java.time.Duration;
 
 // @Configuration：告诉 Spring 这是一个配置类，启动时要读它，
@@ -37,32 +34,12 @@ public class LlmConfig {
     @Value("${bigmodel.api-key}")
     private String apiKey;
 
-    // @Bean：普通模型客户端，处理非流式的调用（返回完整结果才给）
+    // 动态对话模型代理：同一个 Bean 同时实现 ChatModel 与 StreamingChatModel，Agent 在启动时捕获它
+    // 每次模型调用在入口读取 ModelRuntime 当前生效快照，热切换（设置页“设为当前/回滚”）后无需重建 Bean、无需重启
+    // 实际底层客户端由 ModelRuntime 按 model_config 配置（供应商地址/模型名/加密 key）构建
     @Bean
-    public ChatModel chatModel(TracingChatModelListener tracingListener) {
-        return OpenAiChatModel.builder()
-                .apiKey(apiKey)
-                .baseUrl("https://open.bigmodel.cn/api/paas/v4")
-                .modelName("glm-4-flash")
-                .temperature(0.3)
-                .timeout(Duration.ofSeconds(60))
-                .listeners(List.of(new ModelLogListener(), tracingListener))
-                .logRequests(false)
-                .logResponses(false)
-                .build();
-    }
-
-    // @Bean：流式模型客户端，参数和普通版完全一样，
-    // 唯一区别是它能把生成内容一段段往外推（打字机效果就靠它）
-    @Bean
-    public StreamingChatModel streamingChatModel() {
-        return OpenAiStreamingChatModel.builder()
-                .apiKey(apiKey)
-                .baseUrl("https://open.bigmodel.cn/api/paas/v4")
-                .modelName("glm-4-flash")
-                .temperature(0.3)
-                .timeout(Duration.ofSeconds(120))
-                .build();
+    public DynamicChatModel dynamicChatModel(ModelRuntime modelRuntime) {
+        return new DynamicChatModel(modelRuntime, DynamicChatModel.Variant.CHAT);
     }
 
     // @Bean：组装诊断 Agent
@@ -119,19 +96,11 @@ public class LlmConfig {
     // @Bean：组装记忆提炼 Agent
     // 给它配一个专用模型：温度低（输出稳定、少发挥）、输出上限大（防 JSON 写一半被截断）
     // 另外开了 JSON 模式，强制它输出完整合法的 JSON，降低解析失败率
+    // 提炼模型随当前对话配置热切（EXTRACTOR 变体：低温度/限长/JSON 模式），同样不用重启
     @Bean
-    public MemoryExtractor memoryExtractor() {
-        ChatModel extractorModel = OpenAiChatModel.builder()
-                .apiKey(apiKey)
-                .baseUrl("https://open.bigmodel.cn/api/paas/v4")
-                .modelName("glm-4-flash")
-                .temperature(0.1)
-                .maxTokens(2048)
-                .timeout(Duration.ofSeconds(60))
-                .responseFormat("json_object")
-                .build();
+    public MemoryExtractor memoryExtractor(ModelRuntime modelRuntime) {
         return AiServices.builder(MemoryExtractor.class)
-                .chatModel(extractorModel)
+                .chatModel(new DynamicChatModel(modelRuntime, DynamicChatModel.Variant.EXTRACTOR))
                 .build();
     }
 
