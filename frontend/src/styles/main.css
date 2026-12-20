@@ -162,3 +162,18 @@ body {
 .el-card__body {
   padding: 16px;
 }
+
+/* 事件状态标签样式（任务详情/事件抽屉/事件列表三处共用，避免在 scoped CSS 里各拷一份） */
+.ev-tag {
+  border-radius: 4px;
+}
+
+.ev-tag-ignored {
+  color: #6b7280;
+  background: #f3f4f6;
+  border-color: #d1d5db;
+}
+
+.ev-tag-failed {
+  font-weight: 600;
+}

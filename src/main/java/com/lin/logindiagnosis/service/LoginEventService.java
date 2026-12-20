@@ -9,9 +9,11 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 // 登录失败事件的接收与查询：落库后新事件（NEW）交给 LoginEventProcessor 异步做自动建单/忽略流转
 @Service
@@ -22,6 +24,14 @@ public class LoginEventService {
 
     private final LoginEventMapper loginEventMapper;
     private final LoginEventProcessor loginEventProcessor;
+
+    // 事件状态合法值（页面筛选校验用、概览初始化顺序用）：与 LoginEventProcessor 落库的四种状态一致
+    private static final List<String> STATUS_ORDER =
+            List.of("RECEIVED", "TASK_CREATED", "IGNORED", "CREATE_FAILED");
+    public static final Set<String> VALID_STATUSES = Set.copyOf(STATUS_ORDER);
+
+    // 列表 limit 上限：避免一次拉全表，前端传超范围时夹紧到 1..200
+    private static final int MAX_LIST_LIMIT = 200;
 
     // 接收结果：新事件 / 重复事件 / 冲突事件（同一 event_id 但内容不一致）
     public enum ReceiveResult {
@@ -66,14 +76,60 @@ public class LoginEventService {
         return ReceiveResult.NEW;
     }
 
-    // 按 eventId 查单条事件（不存在返回 null）
-    public Map<String, Object> findByEventId(String eventId) {
-        return loginEventMapper.selectByEventId(eventId);
+    // 按 eventId 查单条事件详情（含 is_merged / reprocess_allowed / 关联任务状态与结论；不存在返回 null）
+    public Map<String, Object> findDetail(String eventId) {
+        return loginEventMapper.selectEventDetail(eventId);
     }
 
-    // 某账号最近事件：收到时间倒序
-    public List<Map<String, Object>> findRecent(String username, int limit) {
-        return loginEventMapper.selectByUsername(username, limit);
+    // 事件列表（页面用）：username/status 可空；limit 夹紧到 1..200；排序由 SQL 固定
+    public List<Map<String, Object>> findEvents(String username, String status, int limit) {
+        String normalizedUsername = (username == null || username.isBlank()) ? null : username.trim();
+        String normalizedStatus = (status == null || status.isBlank()) ? null : status.trim();
+        int safeLimit = Math.max(1, Math.min(limit, MAX_LIST_LIMIT));
+        return loginEventMapper.selectEvents(normalizedUsername, normalizedStatus, safeLimit);
+    }
+
+    // 可靠性概览：各状态计数、最近一小时事件数、CREATE_FAILED 数；全部来自数据库 SQL 聚合，前端不估算
+    public Map<String, Object> stats() {
+        Map<String, Integer> byStatus = new LinkedHashMap<>();
+        for (String status : STATUS_ORDER) {
+            byStatus.put(status, 0);
+        }
+        int total = 0;
+        List<Map<String, Object>> rows = loginEventMapper.countByStatus();
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                Object statusObj = row.get("status");
+                Object cntObj = row.get("cnt");
+                if (statusObj == null || !(cntObj instanceof Number)) {
+                    continue;
+                }
+                int cnt = ((Number) cntObj).intValue();
+                byStatus.put(statusObj.toString(), cnt);
+                total += cnt;
+            }
+        }
+        Long lastHour = loginEventMapper.countLastHour();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", total);
+        result.put("by_status", byStatus);
+        result.put("last_hour", lastHour == null ? 0L : lastHour);
+        result.put("create_failed", byStatus.getOrDefault("CREATE_FAILED", 0));
+        return result;
+    }
+
+    // 人工重处理前置判定（与 reprocess_allowed 计算列同口径）：RECEIVED 未满 5 分钟且未挂任务时拒绝提前触发，
+    // 避免绕过阈值建单；已挂任务 / IGNORED 等其余状态仍交给 processOne 幂等跳过（outcome=SKIPPED）
+    public boolean isReprocessTooEarly(Map<String, Object> event) {
+        if (event == null) {
+            return false;
+        }
+        Object status = event.get("process_status");
+        Object taskId = event.get("task_id");
+        Object allowed = event.get("reprocess_allowed");
+        return "RECEIVED".equals(status)
+                && taskId == null
+                && !Boolean.TRUE.equals(allowed);
     }
 
     // 已有事件与本次载荷比对：三者全同才算重复，否则算冲突

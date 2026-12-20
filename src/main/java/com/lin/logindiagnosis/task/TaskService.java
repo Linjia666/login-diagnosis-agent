@@ -3,6 +3,7 @@ package com.lin.logindiagnosis.task;
 import com.lin.logindiagnosis.agent.InvestigationPlanner;
 import com.lin.logindiagnosis.mapper.InvestigationStepMapper;
 import com.lin.logindiagnosis.mapper.InvestigationTaskMapper;
+import com.lin.logindiagnosis.mapper.LoginEventMapper;
 import com.lin.logindiagnosis.mapper.ToolAuditMapper;
 import com.lin.logindiagnosis.model.InvestigationPlan;
 import com.lin.logindiagnosis.model.PlannedStep;
@@ -26,17 +27,19 @@ public class TaskService {
     private final InvestigationTaskMapper taskMapper;
     private final InvestigationStepMapper stepMapper;
     private final ToolAuditMapper toolAuditMapper;
+    private final LoginEventMapper loginEventMapper;
     private final PlaybookSelector playbookSelector;
     // 任务绑定模型：建单时取当前生效快照（id/version/对话模型），规划与后续执行都用这份绑定
     private final ModelRuntime modelRuntime;
 
 
     public TaskService(InvestigationTaskMapper taskMapper, InvestigationStepMapper stepMapper,
-                       ToolAuditMapper toolAuditMapper, ModelRuntime modelRuntime,
-                       PlaybookSelector playbookSelector) {
+                       ToolAuditMapper toolAuditMapper, LoginEventMapper loginEventMapper,
+                       ModelRuntime modelRuntime, PlaybookSelector playbookSelector) {
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
         this.toolAuditMapper = toolAuditMapper;
+        this.loginEventMapper = loginEventMapper;
         this.playbookSelector = playbookSelector;
         this.modelRuntime = modelRuntime;
     }
@@ -86,7 +89,7 @@ public class TaskService {
         return getTaskDetail(taskId);
     }
 
-    // 查任务详情：主表一行 + 步骤全部行，拼成一个结构返回
+    // 查任务详情：主表一行 + 步骤全部行 + 工具审计 + 来源事件（按 login_event.task_id 反查）
     public Map<String, Object> getTaskDetail(long taskId) {
         Map<String, Object> task = taskMapper.selectById(taskId);
         List<Map<String, Object>> steps = stepMapper.selectByTaskId(taskId);
@@ -94,6 +97,8 @@ public class TaskService {
         detail.put("steps", steps);
         List<Map<String, Object>> audits = toolAuditMapper.selectByTaskId(taskId);
         detail.put("tool_calls", audits);
+        // 来源事件：同 task_id 按 id 升序，is_merged=false 为建单事件、true 为防风暴合并事件；手动建单为空数组
+        detail.put("source_events", loginEventMapper.selectEventsByTaskId(taskId));
         return detail;
     }
 

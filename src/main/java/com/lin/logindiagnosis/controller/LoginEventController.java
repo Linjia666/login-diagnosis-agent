@@ -15,11 +15,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// 登录失败事件的接收与查询：auth-service 的定时发送器 POST 进来，Agent 侧只落库
-// 本期不建单、不调模型、不动任何任务表 —— 只把事件变成可回溯的事实
+// 登录失败事件的接收与查询：auth-service 的定时发送器 POST 进来落库，落库后由 LoginEventProcessor 异步自动处理；
+// 本控制器只做接收/查询/人工重处理入口，不改事件处理规则、去重与防风暴逻辑（均在 LoginEventProcessor / Mapper SQL）
 @RestController
 @RequestMapping("/api/events")
 public class LoginEventController {
@@ -65,21 +66,54 @@ public class LoginEventController {
         return ResponseEntity.ok(Map.of("received", true, "duplicate", duplicate));
     }
 
-    // 单条事件查询（验收只读）：不存在返回 404
+    // 单条事件详情（页面用）：基础字段 + is_merged / reprocess_allowed + 关联任务状态/结论；不存在返回 404
     @GetMapping("/{eventId}")
     public ResponseEntity<Map<String, Object>> findByEventId(@PathVariable String eventId) {
-        Map<String, Object> event = loginEventService.findByEventId(eventId);
+        Map<String, Object> event = loginEventService.findDetail(eventId);
         if (event == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "EVENT_NOT_FOUND"));
         }
         return ResponseEntity.ok(event);
     }
 
-    // 某账号最近事件列表（验收只读）：收到时间倒序，默认 10 条
+    // 事件列表（页面用）：username/status 可选，limit 默认 10、服务端夹紧 1..200；
+    // status 传四状态之外的值返回 400 {"error":"INVALID_STATUS"}；排序为 received_at DESC, id DESC
     @GetMapping
-    public List<Map<String, Object>> findByUsername(@RequestParam String username,
-                                                    @RequestParam(defaultValue = "10") int limit) {
-        return loginEventService.findRecent(username, limit);
+    public ResponseEntity<Object> list(@RequestParam(required = false) String username,
+                                       @RequestParam(required = false) String status,
+                                       @RequestParam(defaultValue = "10") int limit) {
+        if (status != null && !status.isBlank()
+                && !LoginEventService.VALID_STATUSES.contains(status.trim())) {
+            return ResponseEntity.badRequest().body(Map.of("error", "INVALID_STATUS"));
+        }
+        return ResponseEntity.ok(loginEventService.findEvents(username, status, limit));
+    }
+
+    // 可靠性概览（页面用）：各状态计数、最近一小时事件数、CREATE_FAILED 数，全部由数据库 SQL 聚合
+    @GetMapping("/stats")
+    public Map<String, Object> stats() {
+        return loginEventService.stats();
+    }
+
+    // 单条事件人工重处理（页面用）：不改规则，直接复用 LoginEventProcessor.processOne；
+    // 已挂任务/非待处理状态返回 outcome=SKIPPED（幂等无副作用）；事件不存在返回 404；
+    // RECEIVED 未满 5 分钟（与 reprocess_allowed 计算列同口径）提前拒绝 409 {"error":"REPROCESS_TOO_EARLY"}，避免绕过阈值提前建单
+    @PostMapping("/{eventId}/reprocess")
+    public ResponseEntity<Map<String, Object>> reprocessOne(@PathVariable String eventId) {
+        Map<String, Object> before = loginEventService.findDetail(eventId);
+        if (before == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "EVENT_NOT_FOUND"));
+        }
+        if (loginEventService.isReprocessTooEarly(before)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "REPROCESS_TOO_EARLY"));
+        }
+        LoginEventProcessor.ProcessOutcome outcome = loginEventProcessor.processOne(eventId);
+        Map<String, Object> after = loginEventService.findDetail(eventId);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("event_id", eventId);
+        body.put("outcome", outcome.name());
+        body.put("event", after != null ? after : before);
+        return ResponseEntity.ok(body);
     }
 
     // 重处理未处理事件：扫描 RECEIVED / CREATE_FAILED 且未挂任务的事件重新套规则；同样校验 X-Internal-Key

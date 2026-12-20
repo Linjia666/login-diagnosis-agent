@@ -20,12 +20,26 @@ public interface LoginEventMapper {
                     @Param("traceId") String traceId,
                     @Param("occurredAt") LocalDateTime occurredAt);
 
-    // 按 event_id 查：去重/冲突判定与单条查询都用它
+    // 按 event_id 查：去重/冲突判定用（基础字段，不含视图计算列）
     Map<String, Object> selectByEventId(@Param("eventId") String eventId);
 
-    // 某账号最近事件：按收到时间倒序（同秒用 id 兜底）
-    List<Map<String, Object>> selectByUsername(@Param("username") String username,
-                                               @Param("limit") int limit);
+    // 事件列表（页面用）：username/status 都可空；带 is_merged、reprocess_allowed 计算列；
+    // 收到时间倒序，同秒用 id 兜底，保证顺序稳定
+    List<Map<String, Object>> selectEvents(@Param("username") String username,
+                                           @Param("status") String status,
+                                           @Param("limit") int limit);
+
+    // 事件详情（页面用）：在列表字段基础上补 is_merged、reprocess_allowed、关联任务状态/结论
+    Map<String, Object> selectEventDetail(@Param("eventId") String eventId);
+
+    // 反查某任务的全部来源事件（同 task_id，按 id 升序，带 is_merged 计算列）：任务详情用
+    List<Map<String, Object>> selectEventsByTaskId(@Param("taskId") long taskId);
+
+    // 可靠性统计：各 process_status 计数（由数据库 SQL 聚合，前端不估算）
+    List<Map<String, Object>> countByStatus();
+
+    // 可靠性统计：最近一小时收到的事件数（按数据库 received_at 与 NOW() 比较）
+    Long countLastHour();
 
     // 未处理事件：RECEIVED / CREATE_FAILED 且还没挂任务的，按 id 升序（先到先处理）
     List<Map<String, Object>> selectUnprocessed(@Param("limit") int limit);

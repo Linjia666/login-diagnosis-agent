@@ -57,6 +57,8 @@ export interface ToolCall {
 export interface TaskDetail extends TaskSummary {
   steps: TaskStep[]
   tool_calls: ToolCall[]
+  // 来源事件：后端按 login_event.task_id 反查（id 升序）；is_merged=false 为建单事件、true 为合并事件
+  source_events?: EventItem[]
 }
 
 export interface RegisterResponse {
@@ -141,4 +143,67 @@ export interface ModelActivateResult {
   history_id: number
   previous_config_id: number | null
   latency_ms: number
+}
+
+// 登录失败事件状态（后端 process_status 固定四态）
+export type EventStatus = 'RECEIVED' | 'TASK_CREATED' | 'IGNORED' | 'CREATE_FAILED'
+
+// 单事件重处理返回 outcome（后端 LoginEventProcessor.ProcessOutcome）
+export type ReprocessOutcome = 'TASK_CREATED' | 'IGNORED' | 'CREATE_FAILED' | 'SKIPPED'
+
+// 事件行（接口返回 Map，字段与 login_event 列同名；is_merged / reprocess_allowed 为后端 SQL 计算列）
+export interface EventItem {
+  id: number
+  event_id: string
+  username: string
+  fail_reason: string
+  token_id: string | null
+  trace_id: string | null
+  occurred_at: string | null
+  process_status: EventStatus
+  process_error: string | null
+  task_id: number | null
+  received_at: string
+  processed_at: string | null
+  // 合并口径：同 task_id 的事件里 id 不是最小的那条（防风暴合并至已有任务）
+  is_merged: boolean
+  // 可重处理口径：未挂任务，且（CREATE_FAILED 或 RECEIVED 且接收已满 5 分钟）
+  reprocess_allowed: boolean
+}
+
+export interface EventDetail extends EventItem {
+  task_status: TaskStatus | null
+  task_conclusion: string | null
+}
+
+export interface EventStats {
+  total: number
+  by_status: Record<string, number>
+  last_hour: number
+  create_failed: number
+}
+
+export interface ReprocessResult {
+  event_id: string
+  outcome: ReprocessOutcome
+  event: EventDetail
+}
+
+// 诊断接口（POST /api/diagnose）响应：字段与后端 DiagnosisResult 一一对应，不增不减
+export interface DiagnosisResult {
+  conclusion: string | null
+  evidence: string[] | null
+  suggestion: string | null
+}
+
+// 手册问答（GET /api/handbook/qa）：引用片段来自后端两路检索器，检索不到为空数组
+export interface HandbookCitation {
+  chapter: string
+  snippet: string
+}
+
+export interface HandbookQaResponse {
+  question: string
+  answer: string
+  citations: HandbookCitation[]
 }

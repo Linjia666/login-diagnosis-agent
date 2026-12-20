@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { getTask, resumeTask, unlockAccount } from '../api/agent'
 import { describeError } from '../api/http'
 import type { TaskDetail, TaskStep } from '../types'
@@ -11,8 +12,15 @@ import {
   planSourceLabel,
   taskStatusLabel,
 } from '../utils/format'
+import {
+  eventStatusLabel,
+  eventStatusTagClass,
+  eventStatusTagType,
+  shortEventId,
+} from '../utils/eventFormat'
 
 const props = defineProps<{ taskId: number }>()
+const router = useRouter()
 
 const detail = ref<TaskDetail | null>(null)
 const loading = ref(false)
@@ -44,6 +52,13 @@ const currentFlowIndex = computed(() => {
   if (!detail.value) return -1
   return (TASK_FLOW_CHAIN as readonly string[]).indexOf(detail.value.status)
 })
+
+// 来源事件：后端按 login_event.task_id 反查（id 升序）；is_merged=false 为建单事件、true 为防风暴合并事件
+const sourceEvents = computed(() => detail.value?.source_events ?? [])
+
+function goEvent(eventId: string): void {
+  void router.push({ path: '/events', query: { focus: eventId } })
+}
 
 interface StepDisplay {
   icon: string
@@ -261,6 +276,37 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div class="meta-row">
+          <span class="meta-label">来源事件</span>
+          <span class="meta-value">
+            <template v-if="sourceEvents.length > 0">
+              <div v-for="ev in sourceEvents" :key="ev.event_id" class="source-event-item">
+                <el-tag size="small" :type="ev.is_merged ? 'warning' : 'success'">
+                  {{ ev.is_merged ? '合并事件' : '建单事件' }}
+                </el-tag>
+                <a
+                  class="event-link mono"
+                  href="#"
+                  :title="`查看事件详情 ${ev.event_id}`"
+                  @click.prevent="goEvent(ev.event_id)"
+                >{{ shortEventId(ev.event_id) }}</a>
+                <span class="mono small">{{ ev.fail_reason }}</span>
+                <el-tag
+                  size="small"
+                  :type="eventStatusTagType(ev.process_status)"
+                  :class="eventStatusTagClass(ev.process_status)"
+                >
+                  {{ eventStatusLabel(ev.process_status) }}
+                </el-tag>
+                <span class="muted small">{{ formatBackendTime(ev.received_at) }}</span>
+              </div>
+              <div class="muted small source-note">
+                后端按 login_event.task_id 反查（id 升序）：首条为建单事件，其余为防风暴合并事件；点击事件 ID 跳事件流详情。
+              </div>
+            </template>
+            <span v-else class="muted">无（手动建单或历史任务无来源事件）</span>
+          </span>
+        </div>
+        <div class="meta-row">
           <span class="meta-label">提单人</span>
           <span class="meta-value">{{ detail.user_id }}</span>
         </div>
@@ -473,6 +519,31 @@ onBeforeUnmount(() => {
 .meta-value {
   flex: 1;
   min-width: 0;
+}
+
+.source-event-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.source-note {
+  margin-top: 2px;
+}
+
+.event-link {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.event-link:hover {
+  text-decoration: underline;
+}
+
+.small {
+  font-size: 12px;
 }
 
 .human-action {

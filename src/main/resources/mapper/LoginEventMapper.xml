@@ -23,6 +23,34 @@
         <result column="processed_at" property="processed_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
     </resultMap>
 
+    <!-- 页面视图字段：基础列 + 两个计算标记（后端统一判定，前端不自行推算） -->
+    <resultMap id="LoginEventViewMap" type="java.util.Map" extends="LoginEventMap">
+        <!-- 合并口径：同 task_id 的事件里 id 不是最小的那条 = 防风暴合并事件 -->
+        <result column="is_merged" property="is_merged" javaType="java.lang.Boolean" jdbcType="BOOLEAN"/>
+        <!-- 可人工重处理口径：未挂任务，且（CREATE_FAILED 或 RECEIVED 且接收已满 5 分钟） -->
+        <result column="reprocess_allowed" property="reprocess_allowed" javaType="java.lang.Boolean" jdbcType="BOOLEAN"/>
+    </resultMap>
+
+    <!-- 事件详情视图：在列表视图基础上补关联任务状态/结论（LEFT JOIN 任务表，任务不存在则为 NULL） -->
+    <resultMap id="LoginEventDetailMap" type="java.util.Map" extends="LoginEventViewMap">
+        <result column="task_status" property="task_status" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="task_conclusion" property="task_conclusion" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
+    </resultMap>
+
+    <!-- 事件视图公共列（表别名固定 le）：基础列 + 计算列；合并/重处理阈值都在 SQL 内定口径 -->
+    <sql id="eventViewColumns">
+        le.id, le.event_id, le.username, le.fail_reason, le.token_id, le.trace_id, le.occurred_at,
+        le.process_status, le.process_error, le.task_id, le.received_at, le.processed_at,
+        CASE WHEN le.task_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM login_event le2
+            WHERE le2.task_id = le.task_id AND le2.id &lt; le.id
+        ) THEN 1 ELSE 0 END AS is_merged,
+        CASE WHEN le.task_id IS NULL AND (
+            le.process_status = 'CREATE_FAILED'
+            OR (le.process_status = 'RECEIVED' AND le.received_at &lt;= DATE_SUB(NOW(), INTERVAL 5 MINUTE))
+        ) THEN 1 ELSE 0 END AS reprocess_allowed
+    </sql>
+
     <!-- 事件落库：process_status 直接写常量 RECEIVED，本期不建单、不调模型 -->
     <insert id="insertEvent">
         INSERT INTO login_event
@@ -40,14 +68,52 @@
         WHERE event_id = #{eventId}
     </select>
 
-    <!-- 最近事件：收到时间倒序，同秒用 id 兜底，保证顺序稳定 -->
-    <select id="selectByUsername" resultMap="LoginEventMap">
-        SELECT id, event_id, username, fail_reason, token_id, trace_id, occurred_at,
-               process_status, process_error, task_id, received_at, processed_at
+    <!-- 事件列表（页面用）：username/status 可选过滤；收到时间倒序，同秒用 id 兜底 -->
+    <select id="selectEvents" resultMap="LoginEventViewMap">
+        SELECT <include refid="eventViewColumns"/>
+        FROM login_event le
+        <where>
+            <if test="username != null and username.trim().length() > 0">
+                AND le.username = #{username}
+            </if>
+            <if test="status != null and status.trim().length() > 0">
+                AND le.process_status = #{status}
+            </if>
+        </where>
+        ORDER BY le.received_at DESC, le.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 事件详情（页面用）：基础列 + 计算标记 + 关联任务状态/结论 -->
+    <select id="selectEventDetail" resultMap="LoginEventDetailMap">
+        SELECT <include refid="eventViewColumns"/>,
+               t.status AS task_status,
+               t.conclusion AS task_conclusion
+        FROM login_event le
+        LEFT JOIN investigation_task t ON t.id = le.task_id
+        WHERE le.event_id = #{eventId}
+    </select>
+
+    <!-- 某任务的来源事件（任务详情反查）：按 id 升序，id 最小者为建单事件，其余 is_merged=1 为合并事件 -->
+    <select id="selectEventsByTaskId" resultMap="LoginEventViewMap">
+        SELECT <include refid="eventViewColumns"/>
+        FROM login_event le
+        WHERE le.task_id = #{taskId}
+        ORDER BY le.id
+    </select>
+
+    <!-- 概览统计：各状态计数（全表，数据库 SQL 聚合） -->
+    <select id="countByStatus" resultType="java.util.Map">
+        SELECT process_status AS status, COUNT(*) AS cnt
         FROM login_event
-        WHERE username = #{username}
-        ORDER BY received_at DESC, id DESC
-            LIMIT #{limit}
+        GROUP BY process_status
+    </select>
+
+    <!-- 概览统计：最近一小时收到的事件数（按数据库 received_at 与 NOW() 比较） -->
+    <select id="countLastHour" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM login_event
+        WHERE received_at &gt;= DATE_SUB(NOW(), INTERVAL 1 HOUR)
     </select>
     <!-- 未处理事件：RECEIVED / CREATE_FAILED 且未挂任务，按 id 升序取前 limit 条（启动扫描与 reprocess 共用） -->
     <select id="selectUnprocessed" resultMap="LoginEventMap">

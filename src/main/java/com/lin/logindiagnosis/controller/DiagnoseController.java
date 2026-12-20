@@ -29,8 +29,7 @@ public class DiagnoseController {
         // 身份从请求里取：没传就用默认用户，老客户端行为不变；记忆和通知都按这个身份走
         String userId = (request.getUserId() == null || request.getUserId().isBlank())
                 ? RequestContext.DEFAULT_USER_ID : request.getUserId();
-        postProcessor.process(userId, request.getQuestion(), result);
-        // 收尾（提炼 + 通知）交给共享的后处理服务，和主管入口走同一套
+        // 收尾（提炼 + 通知）交给共享的后处理服务，和主管入口走同一套；每次诊断只收尾一次
         postProcessor.process(userId, request.getQuestion(), result);
 
         return result;
