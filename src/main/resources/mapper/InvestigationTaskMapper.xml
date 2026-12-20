@@ -14,6 +14,11 @@
         <result column="conclusion" property="conclusion" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
         <result column="open_items" property="open_items" javaType="java.lang.String" jdbcType="LONGVARCHAR"/>
         <result column="plan_source" property="plan_source" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <!-- 4b 协作与 SLA 列：assigned_at/waiting_since 用 LocalDateTime，避免 Timestamp 被按 UTC 序列化 -->
+        <result column="assignee" property="assignee" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="assigned_at" property="assigned_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="waiting_since" property="waiting_since" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+        <result column="waiting_seconds" property="waiting_seconds" javaType="java.lang.Long" jdbcType="BIGINT"/>
         <!-- 模型绑定三列：历史任务前两列为 NULL；配置名来自 LEFT JOIN（配置已删时也为空） -->
         <result column="model_config_id" property="model_config_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
         <result column="model_version" property="model_version" javaType="java.lang.Integer" jdbcType="INTEGER"/>
@@ -36,15 +41,42 @@
         UPDATE investigation_task SET plan_source = #{planSource} WHERE id = #{id}
     </update>
 
-    <!-- 原：UPDATE investigation_task SET status = ? WHERE id = ? -->
+    <!-- 原：UPDATE investigation_task SET status = ? WHERE id = ?；4b 起同一入口维护 waiting_since：
+         进入 WAITING_HUMAN 置 NOW(3)（同一次挂起保留原值），任何非 WAITING_HUMAN 状态一律清 NULL。
+         注意 SET 赋值从左到右：waiting_since 必须写在 status 之前，CASE 里读到的才是旧状态 -->
     <update id="updateStatus">
-        UPDATE investigation_task SET status = #{status} WHERE id = #{id}
+        UPDATE investigation_task
+        SET waiting_since = CASE
+                WHEN #{status} = 'WAITING_HUMAN' THEN
+                    COALESCE(CASE WHEN status = 'WAITING_HUMAN' THEN waiting_since END, NOW(3))
+                ELSE NULL
+            END,
+            status = #{status}
+        WHERE id = #{id}
     </update>
 
-    <!-- 主表一行 + LEFT JOIN 模型配置名（历史任务 model_config_id 为空时名称为 NULL） -->
+    <!-- 4b 认领（条件更新）：assignee 为空才写入，避免并发抢单；0 行表示已被他人认领 -->
+    <update id="claimIfUnassigned">
+        UPDATE investigation_task
+        SET assignee = #{assignee},
+            assigned_at = NOW(3)
+        WHERE id = #{id} AND (assignee IS NULL OR assignee = '')
+    </update>
+
+    <!-- 4b 强制认领（ADMIN）/ 转派共用：覆盖 assignee 并刷新 assigned_at -->
+    <update id="updateAssignee">
+        UPDATE investigation_task
+        SET assignee = #{assignee},
+            assigned_at = NOW(3)
+        WHERE id = #{id}
+    </update>
+
+    <!-- 主表一行 + LEFT JOIN 模型配置名（历史任务 model_config_id 为空时名称为 NULL）；waiting_seconds 仅 WAITING_HUMAN 计算 -->
     <select id="selectById" resultMap="InvestigationTaskMap">
         SELECT t.id, t.user_id, t.target_username, t.problem, t.status, t.conclusion, t.open_items,
                t.plan_source, t.model_config_id, t.model_version, mc.name AS model_config_name,
+               t.assignee, t.assigned_at, t.waiting_since,
+               CASE WHEN t.status = 'WAITING_HUMAN' THEN TIMESTAMPDIFF(SECOND, t.waiting_since, NOW(3)) ELSE NULL END AS waiting_seconds,
                t.created_at, t.updated_at
         FROM investigation_task t
         LEFT JOIN model_config mc ON mc.id = t.model_config_id
@@ -52,10 +84,12 @@
     </select>
 
     <!-- 原：UPDATE investigation_task SET conclusion = ?, open_items = ?, status = ? WHERE id = ? -->
+    <!-- 4b：收尾/再挂起同一入口维护 waiting_since——转入 WAITING_HUMAN 重置为 NOW(3)，转入 CONCLUDED 等清 NULL -->
     <update id="updateConclusion">
         UPDATE investigation_task
         SET conclusion = #{conclusion,jdbcType=LONGVARCHAR},
             open_items = #{openItems,jdbcType=LONGVARCHAR},
+            waiting_since = CASE WHEN #{status} = 'WAITING_HUMAN' THEN NOW(3) ELSE NULL END,
             status = #{status}
         WHERE id = #{id}
     </update>
@@ -66,6 +100,8 @@
     <select id="listTasks" resultMap="InvestigationTaskMap">
         SELECT t.id, t.user_id, t.target_username, t.problem, t.status, t.conclusion, t.open_items,
                t.plan_source, t.model_config_id, t.model_version, mc.name AS model_config_name,
+               t.assignee, t.assigned_at, t.waiting_since,
+               CASE WHEN t.status = 'WAITING_HUMAN' THEN TIMESTAMPDIFF(SECOND, t.waiting_since, NOW(3)) ELSE NULL END AS waiting_seconds,
                t.created_at, t.updated_at
         FROM investigation_task t
         LEFT JOIN model_config mc ON mc.id = t.model_config_id
@@ -75,6 +111,39 @@
             </if>
             <if test="status != null and status.trim().length() > 0">
                 AND t.status = #{status}
+            </if>
+        </where>
+        ORDER BY t.id DESC
+    </select>
+
+    <!-- 4b 列表筛选版：assignee 为服务层解析后的值；哨兵 __UNASSIGNED__ 表示“未认领”，其余按用户名精确匹配 -->
+    <select id="listTasksFiltered" resultMap="InvestigationTaskMap">
+        SELECT t.id, t.user_id, t.target_username, t.problem, t.status, t.conclusion, t.open_items,
+               t.plan_source, t.model_config_id, t.model_version, mc.name AS model_config_name,
+               t.assignee, t.assigned_at, t.waiting_since,
+               CASE WHEN t.status = 'WAITING_HUMAN' THEN TIMESTAMPDIFF(SECOND, t.waiting_since, NOW(3)) ELSE NULL END AS waiting_seconds,
+               t.created_at, t.updated_at
+        FROM investigation_task t
+        LEFT JOIN model_config mc ON mc.id = t.model_config_id
+        <where>
+            <if test="userId != null and userId.trim().length() > 0">
+                AND t.user_id = #{userId}
+            </if>
+            <if test="status != null and status.trim().length() > 0">
+                AND t.status = #{status}
+            </if>
+            <if test="onlyWaiting">
+                AND t.status = 'WAITING_HUMAN'
+            </if>
+            <if test="assignee != null and assignee != ''">
+                <choose>
+                    <when test="assignee == '__UNASSIGNED__'">
+                        AND (t.assignee IS NULL OR t.assignee = '')
+                    </when>
+                    <otherwise>
+                        AND t.assignee = #{assignee}
+                    </otherwise>
+                </choose>
             </if>
         </where>
         ORDER BY t.id DESC

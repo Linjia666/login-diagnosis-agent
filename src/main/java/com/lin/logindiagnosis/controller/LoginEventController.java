@@ -1,8 +1,10 @@
 package com.lin.logindiagnosis.controller;
 
 import com.lin.logindiagnosis.console.AuditService;
+import com.lin.logindiagnosis.console.ConsoleContext;
 import com.lin.logindiagnosis.console.ConsoleRole;
 import com.lin.logindiagnosis.console.RequireRole;
+import com.lin.logindiagnosis.console.SensitiveDataSanitizer;
 import com.lin.logindiagnosis.service.LoginEventProcessor;
 import com.lin.logindiagnosis.service.LoginEventService;
 import lombok.Data;
@@ -31,6 +33,7 @@ public class LoginEventController {
     private final LoginEventService loginEventService;
     private final LoginEventProcessor loginEventProcessor;
     private final AuditService auditService;
+    private final SensitiveDataSanitizer sanitizer;
 
     // 内部鉴权密钥：与 auth-service 的 internal.api-key 同值，默认 dev-internal-key
     @Value("${events.internal-key:dev-internal-key}")
@@ -38,10 +41,12 @@ public class LoginEventController {
 
     public LoginEventController(LoginEventService loginEventService,
                                 LoginEventProcessor loginEventProcessor,
-                                AuditService auditService) {
+                                AuditService auditService,
+                                SensitiveDataSanitizer sanitizer) {
         this.loginEventService = loginEventService;
         this.loginEventProcessor = loginEventProcessor;
         this.auditService = auditService;
+        this.sanitizer = sanitizer;
     }
 
     // 接收事件：403 密钥不符；400 关键字段缺失；200 新事件或重复事件；409 同 ID 不同内容
@@ -80,7 +85,10 @@ public class LoginEventController {
         if (event == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "EVENT_NOT_FOUND"));
         }
-        return ResponseEntity.ok(event);
+        // 4b 脱敏出口：事件详情整对象按当前角色过滤（token_id 等 token 类字段任何角色回 [已脱敏]）
+        @SuppressWarnings("unchecked")
+        Map<String, Object> clean = (Map<String, Object>) sanitize(event);
+        return ResponseEntity.ok(clean);
     }
 
     // 事件列表（页面用）：username/status 可选，limit 默认 10、服务端夹紧 1..200；
@@ -94,7 +102,7 @@ public class LoginEventController {
                 && !LoginEventService.VALID_STATUSES.contains(status.trim())) {
             return ResponseEntity.badRequest().body(Map.of("error", "INVALID_STATUS"));
         }
-        return ResponseEntity.ok(loginEventService.findEvents(username, status, limit));
+        return ResponseEntity.ok(sanitize(loginEventService.findEvents(username, status, limit)));
     }
 
     // 可靠性概览（页面用）：各状态计数、最近一小时事件数、CREATE_FAILED 数，全部由数据库 SQL 聚合；OBSERVER+
@@ -134,7 +142,10 @@ public class LoginEventController {
                     AuditService.detail("username", target.get("username"), "fail_reason", target.get("fail_reason"),
                             "outcome", outcome.name(), "process_status", target.get("process_status"),
                             "task_id", target.get("task_id")), true);
-            return ResponseEntity.ok(body);
+            // 4b 脱敏出口：重处理响应内的 event 同样按当前角色过滤
+            @SuppressWarnings("unchecked")
+            Map<String, Object> cleanBody = (Map<String, Object>) sanitize(body);
+            return ResponseEntity.ok(cleanBody);
         } catch (RuntimeException e) {
             auditService.recordCurrent("EVENT_REPROCESS", "EVENT", eventId,
                     AuditService.detail("username", before.get("username"), "error", e.getClass().getSimpleName()), false);
@@ -151,6 +162,12 @@ public class LoginEventController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "FORBIDDEN"));
         }
         return ResponseEntity.ok(loginEventProcessor.reprocessPending());
+    }
+
+    // 4b 统一脱敏出口：按当前控制台角色过滤（事件详情/列表/重处理响应共用）
+    private Object sanitize(Object value) {
+        SensitiveDataSanitizer.Context ctx = sanitizer.newContext(ConsoleContext.roleOrNull());
+        return sanitizer.sanitizeWith(value, ctx);
     }
 
     // 事件请求体：字段名与 auth-service 发送器一致（camelCase）

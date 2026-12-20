@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { getTask, resumeTask, unlockAccount } from '../api/agent'
+import { ElMessage } from 'element-plus'
+import { addTaskNote, getTask, listTaskNotes, resumeTask, unlockAccount } from '../api/agent'
 import { describeError } from '../api/http'
 import { hasRole } from '../auth/consoleSession'
-import type { TaskDetail, TaskStep } from '../types'
+import type { TaskDetail, TaskNote, TaskStep } from '../types'
 import {
+  CREDIBILITY_RULES,
   TASK_FLOW_CHAIN,
+  credibilityLabel,
+  credibilityTagType,
   formatBackendTime,
+  formatWaitingDuration,
   isPlaybook,
   isTerminalStatus,
   planSourceLabel,
+  slaLevelLabel,
+  slaLevelTagType,
   taskStatusLabel,
 } from '../utils/format'
 import {
@@ -19,6 +26,7 @@ import {
   eventStatusTagType,
   shortEventId,
 } from '../utils/eventFormat'
+import RedactedText from './RedactedText.vue'
 
 const props = defineProps<{ taskId: number }>()
 const router = useRouter()
@@ -34,6 +42,59 @@ const expandedSteps = ref<Record<number, boolean>>({})
 const canOperate = computed(() => hasRole('OPERATOR'))
 // 解锁原因选填，写入主工程 /api/admin/unlock 的审计 detail
 const unlockReason = ref('')
+
+// 4b 备注区状态：列表按 id 升序，OBSERVER 只读（无输入框），OPERATOR+ 可添加
+const notes = ref<TaskNote[]>([])
+const notesLoading = ref(false)
+const notesError = ref<string | null>(null)
+const noteDraft = ref('')
+const noteSubmitting = ref(false)
+let notesRequestSeq = 0
+
+async function fetchNotes(taskId: number): Promise<void> {
+  const requestId = ++notesRequestSeq
+  notesLoading.value = true
+  try {
+    const list = await listTaskNotes(taskId)
+    if (!mounted || requestId !== notesRequestSeq || props.taskId !== taskId) return
+    notes.value = list
+    notesError.value = null
+  } catch (e) {
+    if (!mounted || requestId !== notesRequestSeq || props.taskId !== taskId) return
+    notesError.value = `加载备注失败：${describeError(e)}`
+  } finally {
+    if (requestId === notesRequestSeq) notesLoading.value = false
+  }
+}
+
+// 添加备注：前端只做 1..1000 字必填校验，服务端仍是准绳（400 NOTE_INVALID / 403）
+async function submitNote(): Promise<void> {
+  if (noteSubmitting.value || !canOperate.value) return
+  const text = noteDraft.value.trim()
+  if (!text) {
+    notesError.value = '备注内容不能为空'
+    return
+  }
+  if (text.length > 1000) {
+    notesError.value = '备注内容不能超过 1000 字'
+    return
+  }
+  const taskId = props.taskId
+  noteSubmitting.value = true
+  try {
+    await addTaskNote(taskId, text)
+    if (!mounted || props.taskId !== taskId) return
+    noteDraft.value = ''
+    notesError.value = null
+    ElMessage.success('备注已添加')
+    await fetchNotes(taskId)
+  } catch (e) {
+    if (!mounted || props.taskId !== taskId) return
+    notesError.value = `添加备注失败：${describeError(e)}`
+  } finally {
+    noteSubmitting.value = false
+  }
+}
 
 // 详情轮询定时器：约 2 秒一次；任务到 CONCLUDED/BUDGET_EXCEEDED 后停止；组件卸载必须清零
 let detailTimer: number | undefined
@@ -154,12 +215,19 @@ async function init(): Promise<void> {
   unlockError.value = null
   resumeNotice.value = null
   expandedSteps.value = {}
+  notes.value = []
+  notesError.value = null
+  noteDraft.value = ''
+  notesRequestSeq += 1
   loading.value = true
   await fetchDetail(true, true)
   if (!mounted || generation !== pollGeneration) return
   // 首次加载失败时继续轮询重试；若已拿到终态则 fetchDetail 内已停掉，不再重启
   const loaded = detail.value as TaskDetail | null
   if (!loaded || !isTerminalStatus(loaded.status)) startPolling()
+  // 备注独立拉取：不阻塞详情展示，也不随 2 秒详情轮询放大请求
+  // 审查修复：即使首次详情加载失败也拉备注，避免恢复后仍误显示“暂无备注”
+  void fetchNotes(props.taskId)
 }
 
 async function unlockAndResume(): Promise<void> {
@@ -268,6 +336,33 @@ onBeforeUnmount(() => {
           <el-tag type="warning">{{ taskStatusLabel(detail.status) }}（{{ detail.status }}）</el-tag>
         </div>
         <div class="meta-row">
+          <span class="meta-label">负责人</span>
+          <span class="meta-value">
+            <template v-if="detail.assignee">
+              <el-tag size="small" type="primary">{{ detail.assignee }}</el-tag>
+              <span v-if="detail.assigned_at" class="muted small assigned-at">
+                认领/转派时间：{{ formatBackendTime(detail.assigned_at) }}
+              </span>
+            </template>
+            <span v-else class="muted">未认领</span>
+          </span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">等待时长 / SLA</span>
+          <span class="meta-value">
+            <template v-if="detail.status === 'WAITING_HUMAN'">
+              <span class="mono">已等待 {{ formatWaitingDuration(detail.waiting_seconds) }}</span>
+              <el-tag size="small" :type="slaLevelTagType(detail.sla_level)" class="sla-tag">
+                {{ slaLevelLabel(detail.sla_level) }}
+              </el-tag>
+              <span v-if="detail.waiting_since" class="muted small">
+                waiting_since：{{ formatBackendTime(detail.waiting_since) }}
+              </span>
+            </template>
+            <span v-else class="muted">—（仅 WAITING_HUMAN 计算等待时长与 SLA）</span>
+          </span>
+        </div>
+        <div class="meta-row">
           <span class="meta-label">计划来源</span>
           <el-tag :type="isPlaybook(detail.plan_source) ? 'success' : 'info'">
             {{ planSourceLabel(detail.plan_source) }}
@@ -322,7 +417,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="meta-row">
           <span class="meta-label">问题</span>
-          <span class="meta-value text-pre">{{ detail.problem }}</span>
+          <span class="meta-value text-pre"><RedactedText :text="detail.problem" /></span>
         </div>
         <div class="meta-row">
           <span class="meta-label">创建 / 更新</span>
@@ -418,11 +513,57 @@ onBeforeUnmount(() => {
         <div class="section-title">结论区</div>
         <div class="conclusion-box">
           <div class="conclusion-label">conclusion</div>
-          <p v-if="detail.conclusion" class="text-pre">{{ detail.conclusion }}</p>
+          <p v-if="detail.conclusion" class="text-pre"><RedactedText :text="detail.conclusion" /></p>
           <p v-else class="muted">暂无结论（任务尚未收尾）</p>
           <div class="conclusion-label">open_items</div>
-          <p v-if="detail.open_items" class="text-pre">{{ detail.open_items }}</p>
+          <p v-if="detail.open_items" class="text-pre"><RedactedText :text="detail.open_items" /></p>
           <p v-else class="muted">暂无未完成事项字段</p>
+        </div>
+      </section>
+
+      <!-- 4b 协作备注区：OBSERVER 只读，OPERATOR+ 可添加；内容按查看者角色已脱敏 -->
+      <section class="detail-section">
+        <div class="section-title">
+          协作备注（{{ notes.length }} 条）
+          <el-button link type="primary" size="small" :loading="notesLoading" @click="fetchNotes(props.taskId)">
+            刷新备注
+          </el-button>
+        </div>
+        <el-alert
+          v-if="notesError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="inline-alert"
+          :title="notesError"
+        />
+        <div v-if="notesLoading && notes.length === 0" class="muted small">备注加载中…</div>
+        <el-empty v-else-if="notes.length === 0" description="暂无备注" :image-size="50" />
+        <div v-else class="note-list">
+          <div v-for="note in notes" :key="note.id" class="note-item">
+            <div class="note-head">
+              <span class="mono note-author">{{ note.author }}</span>
+              <span class="muted small">#{{ note.id }} · {{ formatBackendTime(note.created_at) }}</span>
+            </div>
+            <div class="note-content text-pre"><RedactedText :text="note.content" /></div>
+          </div>
+        </div>
+        <div v-if="canOperate" class="note-form">
+          <el-input
+            v-model="noteDraft"
+            type="textarea"
+            :rows="2"
+            maxlength="1000"
+            show-word-limit
+            placeholder="填写协作备注（1–1000 字，按 Enter 换行）"
+            :disabled="noteSubmitting"
+          />
+          <el-button type="primary" size="small" :loading="noteSubmitting" class="note-submit" @click="submitNote">
+            添加备注
+          </el-button>
+        </div>
+        <div v-else class="muted small note-readonly">
+          只读观察员（OBSERVER）仅可查看备注；添加备注需 OPERATOR 及以上角色（服务端 403 兜底）。
         </div>
       </section>
 
@@ -449,25 +590,56 @@ onBeforeUnmount(() => {
             <span class="step-raw mono muted">{{ step.status }}</span>
             <span class="step-tool mono">{{ step.tool_name || '—' }}</span>
           </div>
-          <div class="step-action text-pre">{{ step.action }}</div>
+          <!-- 4b 证据可信度与来源：后端给字段，前端只展示；tooltip 展示确定性判定规则 -->
+          <div class="step-cred">
+            <el-tooltip
+              :content="CREDIBILITY_RULES[step.credibility ?? ''] || '后端未给出该步骤的判定规则说明'"
+              placement="top"
+            >
+              <el-tag size="small" :type="credibilityTagType(step.credibility)" effect="plain">
+                {{ credibilityLabel(step.credibility, step.credibility_label) }}
+              </el-tag>
+            </el-tooltip>
+            <span class="source-label muted small">来源：{{ step.source_label || '未知' }}</span>
+            <el-tag v-if="step.redacted" size="small" type="danger" effect="plain">已脱敏</el-tag>
+          </div>
+          <div class="step-action text-pre"><RedactedText :text="step.action" /></div>
           <div v-if="step.expected" class="step-expected">
             <span class="io-label">expected</span>
-            <span class="text-pre">{{ step.expected }}</span>
+            <span class="text-pre"><RedactedText :text="step.expected" /></span>
           </div>
           <div class="step-io">
             <div class="io-item">
               <span class="io-label">evidence</span>
               <template v-if="step.evidence">
-                <div v-if="expandedSteps[step.id]" class="io-text text-pre mono">{{ step.evidence }}</div>
-                <div v-else class="io-preview text-pre mono" @click="toggleStep(step.id)">{{ step.evidence }}</div>
+                <div
+                  v-if="expandedSteps[step.id]"
+                  class="io-text text-pre mono"
+                  :class="{ 'redacted-block': step.redacted }"
+                ><RedactedText :text="step.evidence" /></div>
+                <div
+                  v-else
+                  class="io-preview text-pre mono"
+                  :class="{ 'redacted-block': step.redacted }"
+                  @click="toggleStep(step.id)"
+                ><RedactedText :text="step.evidence" /></div>
               </template>
               <span v-else class="muted">—</span>
             </div>
             <div class="io-item">
               <span class="io-label">finding</span>
               <template v-if="step.finding">
-                <div v-if="expandedSteps[step.id]" class="io-text text-pre">{{ step.finding }}</div>
-                <div v-else class="io-preview text-pre" @click="toggleStep(step.id)">{{ step.finding }}</div>
+                <div
+                  v-if="expandedSteps[step.id]"
+                  class="io-text text-pre"
+                  :class="{ 'redacted-block': step.redacted }"
+                ><RedactedText :text="step.finding" /></div>
+                <div
+                  v-else
+                  class="io-preview text-pre"
+                  :class="{ 'redacted-block': step.redacted }"
+                  @click="toggleStep(step.id)"
+                ><RedactedText :text="step.finding" /></div>
               </template>
               <span v-else class="muted">—</span>
             </div>
@@ -494,7 +666,7 @@ onBeforeUnmount(() => {
             <div class="tool-call-time muted">created_at: {{ formatBackendTime(call.created_at) }}（后端时间，UTC 渲染，已知挂账）</div>
             <div class="tool-call-error">
               <span class="io-label">error</span>
-              <span v-if="call.error" class="text-pre mono">{{ call.error }}</span>
+              <span v-if="call.error" class="text-pre mono"><RedactedText :text="call.error" /></span>
               <span v-else class="muted">—</span>
             </div>
           </div>
@@ -886,5 +1058,79 @@ onBeforeUnmount(() => {
 
 .retry-btn {
   margin-top: 10px;
+}
+
+/* ===== 4b 协作 / 可信度 / 脱敏样式 ===== */
+.assigned-at {
+  margin-left: 6px;
+}
+
+.sla-tag {
+  margin: 0 6px;
+}
+
+.step-cred {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px 26px;
+}
+
+.source-label {
+  font-size: 12px;
+}
+
+.redacted-block {
+  background: #fff5f5;
+  border-left: 3px solid #f87171;
+  padding-left: 6px;
+  border-radius: 3px;
+}
+
+.note-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.note-item {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #fafafa;
+}
+
+.note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.note-author {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.note-content {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.note-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.note-submit {
+  flex: 0 0 auto;
+}
+
+.note-readonly {
+  margin-top: 4px;
 }
 </style>

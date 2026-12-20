@@ -34,6 +34,10 @@ public class PlaybookEvidenceGuard {
                             String canonicalFinding) {
     }
 
+    // 4b 可信度标注复用视图：仅暴露可确定性核验的（工具、期望证据、关键事实原文片段），供 EvidenceCredibilityService 判定“事实确认”
+    public record FactSpec(String toolName, String expected, List<String> evidenceSnippets) {
+    }
+
     // 步骤规则 = 剧本原装步骤标识（工具 + 期望证据）+ 可确定性核验的事实
     private record StepRule(String toolName, String expected, FactRule fact) {
     }
@@ -105,6 +109,24 @@ public class PlaybookEvidenceGuard {
             }
         }
         return missing;
+    }
+
+    // 4b 对外暴露：某 plan_source 对应的全部可确定性核验步骤规范；非 PLAYBOOK:* 返回空清单
+    public List<FactSpec> factSpecs(String planSource) {
+        if (planSource == null || !planSource.startsWith("PLAYBOOK:")) {
+            return List.of();
+        }
+        String playbookId = planSource.substring("PLAYBOOK:".length());
+        List<FactSpec> specs = new ArrayList<>();
+        for (StepRule rule : rulesFor(playbookId)) {
+            specs.add(new FactSpec(rule.toolName(), rule.expected(), rule.fact().evidenceSnippets()));
+        }
+        return specs;
+    }
+
+    // 4b 对外暴露：finding 是否含否定表述（可信度交叉验证要求 finding 无否定/相反表述）
+    public boolean containsNegationCue(String text) {
+        return text != null && containsAny(text, NEGATION_CUES);
     }
 
     // 按 (工具, 期望证据) 精确匹配剧本原装步骤；插入步/替换步因 expected 不同自然不命中

@@ -1,5 +1,6 @@
 package com.lin.logindiagnosis.console;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lin.logindiagnosis.mapper.ConsoleMapper;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -11,7 +12,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 // 审计日志查询：ADMIN 全量/任意操作人筛选；OPERATOR 只能看自己（传他人 operator 直接 403 并记越权）；OBSERVER 无权限
@@ -24,10 +27,15 @@ public class AuditController {
 
     private final ConsoleMapper consoleMapper;
     private final AuditService auditService;
+    private final SensitiveDataSanitizer sanitizer;
+    private final ObjectMapper objectMapper;
 
-    public AuditController(ConsoleMapper consoleMapper, AuditService auditService) {
+    public AuditController(ConsoleMapper consoleMapper, AuditService auditService,
+                           SensitiveDataSanitizer sanitizer, ObjectMapper objectMapper) {
         this.consoleMapper = consoleMapper;
         this.auditService = auditService;
+        this.sanitizer = sanitizer;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping("/audit-logs")
@@ -68,8 +76,33 @@ public class AuditController {
         result.put("total", total);
         result.put("page", safePage);
         result.put("size", safeSize);
-        result.put("items", consoleMapper.selectAudit(normalizedOperator, normalizedAction, fromTime, toTime, offset, safeSize));
+        // 4b 读侧兜底脱敏：detail 先按 JSON 递归按查看者角色过滤，非 JSON 文本走文本正则
+        List<Map<String, Object>> rawItems = consoleMapper.selectAudit(normalizedOperator, normalizedAction, fromTime, toTime, offset, safeSize);
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (rawItems != null) {
+            for (Map<String, Object> row : rawItems) {
+                Map<String, Object> copy = new LinkedHashMap<>(row);
+                Object detail = copy.get("detail");
+                if (detail instanceof String text) {
+                    copy.put("detail", sanitizeDetail(text));
+                }
+                items.add(copy);
+            }
+        }
+        result.put("items", items);
         return result;
+    }
+
+    // 审计 detail 脱敏：优先按 JSON 对象递归脱敏（字段名通道 + 文本通道），解析失败降级为纯文本正则
+    private String sanitizeDetail(String detail) {
+        SensitiveDataSanitizer.Context ctx = sanitizer.newContext(ConsoleContext.roleOrNull());
+        try {
+            Object tree = objectMapper.readValue(detail, Object.class);
+            Object clean = sanitizer.sanitizeWith(tree, ctx);
+            return clean == null ? detail : objectMapper.writeValueAsString(clean);
+        } catch (Exception e) {
+            return sanitizer.sanitizeTextWith(detail, ctx);
+        }
     }
 
     // 时间解析：支持 yyyy-MM-dd（from 取 00:00:00 / to 取当天 23:59:59.999，覆盖 DATETIME(3) 毫秒）、

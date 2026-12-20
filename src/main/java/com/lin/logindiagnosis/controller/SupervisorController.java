@@ -1,8 +1,10 @@
 package com.lin.logindiagnosis.controller;
 
 import com.lin.logindiagnosis.agent.SupervisorAgent;
+import com.lin.logindiagnosis.console.ConsoleContext;
 import com.lin.logindiagnosis.console.ConsoleRole;
 import com.lin.logindiagnosis.console.RequireRole;
+import com.lin.logindiagnosis.console.SensitiveDataSanitizer;
 import com.lin.logindiagnosis.context.RequestContext;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class SupervisorController {
 
     private final SupervisorAgent supervisorAgent;
+    private final SensitiveDataSanitizer sanitizer;
 
     @PostMapping("/api/ask")
     @RequireRole(ConsoleRole.OBSERVER)
@@ -28,7 +31,9 @@ public class SupervisorController {
             // 不传 sessionId 就用 default，和诊断那边的默认会话行为对齐
             String sessionId = request.getSessionId();
             String memoryId = "sup-" + (sessionId == null || sessionId.isBlank() ? "default" : sessionId);
-            return supervisorAgent.chat(memoryId, request.getQuestion());
+            // 4b 脱敏出口：主管回复文本按当前控制台角色过滤后返回
+            String reply = supervisorAgent.chat(memoryId, request.getQuestion());
+            return sanitizer.sanitizeText(reply, ConsoleContext.roleOrNull());
         } finally {
             // 无论成功失败都清理：线程会被复用，不清就会把这个用户的身份串给下一个人
             RequestContext.clear();

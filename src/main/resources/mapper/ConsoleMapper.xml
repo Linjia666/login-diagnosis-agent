@@ -60,6 +60,14 @@
         ORDER BY id ASC
     </select>
 
+    <!-- 4b 转派候选人：仅启用且角色为 OPERATOR/ADMIN 的控制台用户；只回 username/role，不查 password_hash -->
+    <select id="selectAssignableUsers" resultType="java.util.LinkedHashMap">
+        SELECT username, role
+        FROM sys_user
+        WHERE enabled = 1 AND role IN ('OPERATOR', 'ADMIN')
+        ORDER BY id ASC
+    </select>
+
     <select id="countEnabledAdmins" resultType="int">
         SELECT COUNT(*) FROM sys_user WHERE role = 'ADMIN' AND enabled = 1
     </select>

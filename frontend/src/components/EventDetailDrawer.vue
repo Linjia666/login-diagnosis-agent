@@ -6,6 +6,7 @@ import { eventApiErrorText, getEventDetail, reprocessEvent } from '../api/events
 import { hasRole } from '../auth/consoleSession'
 import type { EventDetail, ReprocessOutcome } from '../types'
 import { formatBackendTime, taskStatusLabel } from '../utils/format'
+import RedactedText from './RedactedText.vue'
 import {
   eventStatusLabel,
   eventStatusTagClass,
@@ -198,9 +199,9 @@ defineExpose({ reload: () => fetchDetail(false) })
         <div class="kv-grid">
           <span class="k">id</span><span class="v mono">{{ detail.id }}</span>
           <span class="k">event_id</span><span class="v mono wrap">{{ detail.event_id }}</span>
-          <span class="k">username</span><span class="v mono">{{ detail.username }}</span>
+          <span class="k">username</span><span class="v mono"><RedactedText :text="detail.username" /></span>
           <span class="k">fail_reason</span><span class="v mono">{{ detail.fail_reason }}</span>
-          <span class="k">token_id</span><span class="v mono wrap">{{ detail.token_id ?? '—' }}</span>
+          <span class="k">token_id</span><span class="v mono wrap"><RedactedText :text="detail.token_id ?? '—'" /></span>
           <span class="k">trace_id</span><span class="v mono wrap">{{ detail.trace_id ?? '—' }}</span>
           <span class="k">occurred_at</span><span class="v mono">{{ formatBackendTime(detail.occurred_at) }}</span>
           <span class="k">received_at</span><span class="v mono">{{ formatBackendTime(detail.received_at) }}</span>
@@ -232,7 +233,7 @@ defineExpose({ reload: () => fetchDetail(false) })
         </div>
         <div class="error-line">
           <span class="k">process_error</span>
-          <pre v-if="detail.process_error" class="mono pre-box err-text">{{ detail.process_error }}</pre>
+          <pre v-if="detail.process_error" class="mono pre-box err-text"><RedactedText :text="detail.process_error" /></pre>
           <span v-else class="muted">—（无错误信息）</span>
         </div>
         <div class="note muted">
@@ -257,7 +258,7 @@ defineExpose({ reload: () => fetchDetail(false) })
             <span class="k">task_conclusion</span>
             <span class="v">
               <template v-if="detail.task_conclusion">
-                <span class="text-pre">{{ detail.task_conclusion }}</span>
+                <span class="text-pre"><RedactedText :text="detail.task_conclusion" /></span>
               </template>
               <span v-else class="muted">暂无结论（任务尚未收尾或任务行不存在）</span>
             </span>

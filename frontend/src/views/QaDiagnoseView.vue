@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { askHandbookQa, diagnoseQuestion, isTimeoutError, qaErrorText } from '../api/qa'
 import type { DiagnosisResult, HandbookQaResponse } from '../types'
+import RedactedText from '../components/RedactedText.vue'
 
 // 问答诊断页：用户名 + 可选问题描述 → 拼 question 调 POST /api/diagnose（不改后端契约）
 // 结果按 conclusion / evidence / suggestion 分区原样展示；加载/超时/错误/降级均如实呈现
@@ -175,15 +176,18 @@ async function runHandbook(): Promise<void> {
           <section class="result-section">
             <div class="section-title">结论 <span class="mono muted small">conclusion</span></div>
             <div class="result-box">
-              <p v-if="diagResult.conclusion" class="text-pre">{{ diagResult.conclusion }}</p>
+              <p v-if="diagResult.conclusion" class="text-pre"><RedactedText :text="diagResult.conclusion" /></p>
               <p v-else class="muted">后端未返回 conclusion</p>
             </div>
           </section>
           <section class="result-section">
-            <div class="section-title">证据 <span class="mono muted small">evidence（原文，等宽字体）</span></div>
+            <div class="section-title">
+              证据
+              <span class="mono muted small">evidence（等宽字体；敏感内容由后端按角色脱敏）</span>
+            </div>
             <div class="result-box">
               <template v-if="diagResult.evidence && diagResult.evidence.length > 0">
-                <pre v-for="(item, idx) in diagResult.evidence" :key="idx" class="mono evidence-item">{{ item }}</pre>
+                <pre v-for="(item, idx) in diagResult.evidence" :key="idx" class="mono evidence-item"><RedactedText :text="item" /></pre>
               </template>
               <p v-else class="muted">
                 后端返回的证据列表为空{{ diagResult.evidence === null ? '（evidence=null）' : '' }}
@@ -193,7 +197,7 @@ async function runHandbook(): Promise<void> {
           <section class="result-section">
             <div class="section-title">建议 <span class="mono muted small">suggestion</span></div>
             <div class="result-box">
-              <p v-if="diagResult.suggestion" class="text-pre">{{ diagResult.suggestion }}</p>
+              <p v-if="diagResult.suggestion" class="text-pre"><RedactedText :text="diagResult.suggestion" /></p>
               <p v-else class="muted">后端未返回 suggestion</p>
             </div>
           </section>
@@ -258,7 +262,7 @@ async function runHandbook(): Promise<void> {
           <section class="result-section">
             <div class="section-title">回答 <span class="mono muted small">answer</span></div>
             <div class="result-box">
-              <p v-if="hbResult.answer" class="text-pre">{{ hbResult.answer }}</p>
+              <p v-if="hbResult.answer" class="text-pre"><RedactedText :text="hbResult.answer" /></p>
               <p v-else class="muted">后端未返回回答文本</p>
             </div>
           </section>
@@ -270,7 +274,7 @@ async function runHandbook(): Promise<void> {
             <div v-if="hbResult.citations && hbResult.citations.length > 0" class="citation-list">
               <div v-for="(c, idx) in hbResult.citations" :key="idx" class="citation-item">
                 <div class="citation-chapter">{{ c.chapter }}</div>
-                <pre class="mono citation-snippet">{{ c.snippet }}</pre>
+                <pre class="mono citation-snippet"><RedactedText :text="c.snippet" /></pre>
               </div>
             </div>
             <p v-else class="muted">本次检索没有命中手册片段（citations 为空数组），页面不编造引用。</p>

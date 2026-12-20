@@ -45,10 +45,15 @@ CREATE TABLE IF NOT EXISTS investigation_task (
     conclusion TEXT COMMENT '核查后的最终结论',
     open_items TEXT COMMENT '未完成事项，无则填无',
     plan_source VARCHAR(64) COMMENT '计划来源：PLAYBOOK:剧本编号=剧本计划，LLM_FREE=模型自由计划',
+    -- 4b 工单协作三列：负责人/最近认领转派时间/进入 WAITING_HUMAN 时间（离开清空）
+    assignee VARCHAR(64) NULL COMMENT '认领/转派的操作员（sys_user.username）',
+    assigned_at DATETIME(3) NULL COMMENT '最近一次认领/转派时间',
+    waiting_since DATETIME(3) NULL COMMENT '进入 WAITING_HUMAN 的时间，离开清空',
     model_config_id BIGINT NULL COMMENT '建单时绑定的模型配置 id（历史任务为空）',
     model_version INT NULL COMMENT '建单时绑定的模型配置版本（历史任务为空）',
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_task_assignee (assignee)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 排查步骤表：任务的证据链，一条 = 计划中的一步，evidence/finding 在执行后回填
@@ -162,6 +167,43 @@ PREPARE stmt_model_version FROM @ddl_model_version;
 EXECUTE stmt_model_version;
 DEALLOCATE PREPARE stmt_model_version;
 
+-- 存量库兼容（4b）：investigation_task 幂等补 assignee / assigned_at / waiting_since 三列与 assignee 索引
+SET @col_assignee = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'investigation_task' AND COLUMN_NAME = 'assignee');
+SET @ddl_assignee = IF(@col_assignee = 0,
+    'ALTER TABLE investigation_task ADD COLUMN assignee VARCHAR(64) NULL COMMENT ''认领/转派的操作员（sys_user.username）''',
+    'SELECT 1');
+PREPARE stmt_assignee FROM @ddl_assignee;
+EXECUTE stmt_assignee;
+DEALLOCATE PREPARE stmt_assignee;
+
+SET @col_assigned_at = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'investigation_task' AND COLUMN_NAME = 'assigned_at');
+SET @ddl_assigned_at = IF(@col_assigned_at = 0,
+    'ALTER TABLE investigation_task ADD COLUMN assigned_at DATETIME(3) NULL COMMENT ''最近一次认领/转派时间''',
+    'SELECT 1');
+PREPARE stmt_assigned_at FROM @ddl_assigned_at;
+EXECUTE stmt_assigned_at;
+DEALLOCATE PREPARE stmt_assigned_at;
+
+SET @col_waiting_since = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'investigation_task' AND COLUMN_NAME = 'waiting_since');
+SET @ddl_waiting_since = IF(@col_waiting_since = 0,
+    'ALTER TABLE investigation_task ADD COLUMN waiting_since DATETIME(3) NULL COMMENT ''进入 WAITING_HUMAN 的时间，离开清空''',
+    'SELECT 1');
+PREPARE stmt_waiting_since FROM @ddl_waiting_since;
+EXECUTE stmt_waiting_since;
+DEALLOCATE PREPARE stmt_waiting_since;
+
+SET @idx_task_assignee = (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'investigation_task' AND INDEX_NAME = 'idx_task_assignee');
+SET @ddl_task_assignee_idx = IF(@idx_task_assignee = 0,
+    'ALTER TABLE investigation_task ADD KEY idx_task_assignee (assignee)',
+    'SELECT 1');
+PREPARE stmt_task_assignee_idx FROM @ddl_task_assignee_idx;
+EXECUTE stmt_task_assignee_idx;
+DEALLOCATE PREPARE stmt_task_assignee_idx;
+
 -- 控制台用户表（运维人员，与 auth_demo 的业务账号完全分离）：密码只存 BCrypt 哈希
 CREATE TABLE IF NOT EXISTS sys_user (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -200,3 +242,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
     KEY idx_audit_operator (operator),
     KEY idx_audit_action (action)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台审计日志表';
+
+-- 4b 任务人工备注表：一条 = 某任务上的一条协作备注，只追加不修改；author 为控制台用户名
+CREATE TABLE IF NOT EXISTS task_note (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    task_id BIGINT NOT NULL COMMENT '所属任务 id',
+    author VARCHAR(64) NOT NULL COMMENT '备注作者（sys_user.username）',
+    content VARCHAR(1000) NOT NULL COMMENT '备注正文（1..1000 字）',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_task_note_task (task_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='任务人工备注表';
+
+-- 存量 WAITING_HUMAN 任务回填 waiting_since（口径：以 updated_at 作为进入等待时刻的代理）：
+-- 只补 NULL 行，幂等；显式把 updated_at 赋回自身，避免 ON UPDATE 自动刷新改写历史更新时间
+UPDATE investigation_task
+SET waiting_since = updated_at,
+    updated_at = updated_at
+WHERE status = 'WAITING_HUMAN' AND waiting_since IS NULL;

@@ -24,6 +24,9 @@ public interface ConsoleMapper {
     // 用户列表：不查 password_hash
     List<Map<String, Object>> selectUsers();
 
+    // 4b 转派候选人：启用状态的 OPERATOR/ADMIN（只查 username/role，不含密码哈希），供 OPERATOR+ 转派弹窗使用
+    List<Map<String, Object>> selectAssignableUsers();
+
     // 当前启用状态的 ADMIN 数量（用于保护最后一个管理员）
     int countEnabledAdmins();
 

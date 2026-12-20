@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import EventDetailDrawer from '../components/EventDetailDrawer.vue'
+import RedactedText from '../components/RedactedText.vue'
 import {
   eventApiErrorText,
   getEventStats,
@@ -396,7 +397,11 @@ onUnmounted(() => {
               <span class="mono" :title="row.event_id">{{ shortEventId(row.event_id) }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="username" label="用户名" min-width="110" show-overflow-tooltip />
+          <el-table-column label="用户名" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">
+              <RedactedText :text="row.username" />
+            </template>
+          </el-table-column>
           <el-table-column label="原因码" width="150">
             <template #default="{ row }">
               <span class="mono fail-reason">{{ row.fail_reason }}</span>
@@ -430,8 +435,8 @@ onUnmounted(() => {
                 <span class="mono time-cell">{{ formatBackendTime(row.processed_at) }}</span>
               </template>
               <span v-else class="muted">未处理</span>
-              <div v-if="row.process_error" class="process-error mono" :title="row.process_error">
-                {{ row.process_error }}
+              <div v-if="row.process_error" class="process-error mono">
+                <RedactedText :text="row.process_error" />
               </div>
             </template>
           </el-table-column>

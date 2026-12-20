@@ -11,6 +11,18 @@ export type TaskStatus =
 
 export type StepStatus = 'PENDING' | 'DONE' | 'WAITING_HUMAN' | 'DENIED' | 'SKIPPED' | string
 
+// 4b SLA 等级（后端 TaskSlaPolicy 计算）：正常/临近/超时；非 WAITING_HUMAN 为 null
+export type SlaLevel = 'NORMAL' | 'NEAR' | 'OVERDUE' | string
+
+// 4b 证据可信度（后端确定性判定，前端只展示）
+export type CredibilityCode =
+  | 'FACT_CONFIRMED'
+  | 'CROSS_VERIFIED'
+  | 'AGENT_INFERRED'
+  | 'INSUFFICIENT'
+  | 'QUERY_FAILED'
+  | string
+
 export interface TaskSummary {
   id: number
   user_id: string
@@ -24,6 +36,12 @@ export interface TaskSummary {
   model_config_id?: number | null
   model_version?: number | null
   model_config_name?: string | null
+  // 4b 工单协作字段：负责人、最近认领/转派时间、等待起点与等待秒数（仅 WAITING_HUMAN 有值）
+  assignee?: string | null
+  assigned_at?: string | null
+  waiting_since?: string | null
+  waiting_seconds?: number | null
+  sla_level?: SlaLevel | null
   created_at: string
   updated_at: string
 }
@@ -38,7 +56,38 @@ export interface TaskStep {
   evidence: string | null
   finding: string | null
   status: StepStatus
+  // 4b 证据来源与可信度标注（后端给字段）
+  source_tool?: string | null
+  source_system?: string | null
+  source_label?: string | null
+  credibility?: CredibilityCode
+  credibility_label?: string | null
+  // 4b 该步文本是否经过后端脱敏替换（前端用于蒙版样式）
+  redacted?: boolean
   created_at: string
+}
+
+// 4b 任务人工备注
+export interface TaskNote {
+  id: number
+  task_id: number
+  author: string
+  content: string
+  created_at: string
+}
+
+// 4b 转派候选人（启用状态 OPERATOR/ADMIN）
+export interface AssignableUser {
+  username: string
+  role: string
+}
+
+// 4b 任务列表筛选参数：assignee=me/unassigned/用户名；onlyWaiting=只查等待人工
+export interface TaskListParams {
+  userId?: string
+  status?: string
+  assignee?: string
+  onlyWaiting?: boolean
 }
 
 export interface ToolCall {

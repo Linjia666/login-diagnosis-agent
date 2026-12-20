@@ -30,4 +30,16 @@ public interface InvestigationTaskMapper {
 
     // 工作台列表：userId / status 可选过滤，按 id 倒序
     List<Map<String, Object>> listTasks(@Param("userId") String userId, @Param("status") String status);
+
+    // 4b 列表筛选版：userId/status 之外支持 assignee（me 已由服务层解析成用户名 / unassigned / 具体用户名）与只查等待人工
+    List<Map<String, Object>> listTasksFiltered(@Param("userId") String userId,
+                                                @Param("status") String status,
+                                                @Param("assignee") String assignee,
+                                                @Param("onlyWaiting") boolean onlyWaiting);
+
+    // 4b 认领（条件更新）：仅当 assignee 为空（NULL 或空串）时认领给自己并记 assigned_at；返回 0 表示已被他人抢先认领
+    int claimIfUnassigned(@Param("id") long id, @Param("assignee") String assignee);
+
+    // 4b 强制认领（ADMIN）/ 转派共用：直接写 assignee 与 assigned_at
+    int updateAssignee(@Param("id") long id, @Param("assignee") String assignee);
 }

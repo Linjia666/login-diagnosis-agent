@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 4b task_note 人工备注表：只追加不修改，列表按 id 升序 -->
+<mapper namespace="com.lin.logindiagnosis.mapper.TaskNoteMapper">
+
+    <resultMap id="TaskNoteMap" type="java.util.LinkedHashMap">
+        <id column="id" property="id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="task_id" property="task_id" javaType="java.lang.Long" jdbcType="BIGINT"/>
+        <result column="author" property="author" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <result column="content" property="content" javaType="java.lang.String" jdbcType="VARCHAR"/>
+        <!-- 与登录事件时间列同口径：LocalDateTime 直接输出库里读数，不按 UTC 偏移 -->
+        <result column="created_at" property="created_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <insert id="insertNote" parameterType="map" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO task_note (task_id, author, content)
+        VALUES (#{taskId,jdbcType=BIGINT}, #{author,jdbcType=VARCHAR}, #{content,jdbcType=VARCHAR})
+    </insert>
+
+    <select id="selectByTaskId" resultMap="TaskNoteMap">
+        SELECT id, task_id, author, content, created_at
+        FROM task_note
+        WHERE task_id = #{taskId}
+        ORDER BY id ASC
+    </select>
+
+</mapper>

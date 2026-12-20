@@ -5,6 +5,7 @@ import { consoleErrorText, listAuditLogs } from '../api/console'
 import { consoleState } from '../auth/consoleSession'
 import type { AuditLogItem, AuditLogPage } from '../types'
 import { formatBackendTime } from '../utils/format'
+import RedactedText from '../components/RedactedText.vue'
 
 // 审计日志页（OPERATOR+ 可访问）：ADMIN 可查全量；OPERATOR 仅能查看自己的日志（后端强制，越权查他人返回 403 并记审计）
 const ACTION_OPTIONS = [
@@ -15,6 +16,11 @@ const ACTION_OPTIONS = [
   'TASK_CREATE',
   'TASK_EXECUTE',
   'TASK_RESUME',
+  // 4b 工单协作与脱敏访问审计动作
+  'CLAIM',
+  'ASSIGN',
+  'TASK_NOTE_ADD',
+  'SENSITIVE_VIEW',
   'EVENT_REPROCESS',
   'MODEL_CONFIG_CREATE',
   'MODEL_CONFIG_UPDATE',
@@ -180,7 +186,7 @@ onMounted(() => {
             <template #default="{ row }">
               <div class="detail-box">
                 <div class="detail-title">detail（脱敏后的操作详情）</div>
-                <pre class="detail-pre mono">{{ prettyDetail(row.detail) }}</pre>
+                <pre class="detail-pre mono"><RedactedText :text="prettyDetail(row.detail)" /></pre>
               </div>
             </template>
           </el-table-column>

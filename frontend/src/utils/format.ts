@@ -55,3 +55,75 @@ export const TASK_FLOW_CHAIN = [
   'VERIFYING',
   'CONCLUDED',
 ] as const
+
+// ===== 4b 协作看板：SLA / 等待时长 / 可信度展示映射（只做展示映射，判定全在后端） =====
+
+export const SLA_LEVEL_LABELS: Record<string, string> = {
+  NORMAL: '正常',
+  NEAR: '临近',
+  OVERDUE: '超时',
+}
+
+export function slaLevelLabel(level: string | null | undefined): string {
+  if (!level) return '—'
+  return SLA_LEVEL_LABELS[level] ?? level
+}
+
+export function slaLevelTagType(level: string | null | undefined): 'success' | 'warning' | 'danger' | 'info' {
+  switch (level) {
+    case 'NORMAL':
+      return 'success'
+    case 'NEAR':
+      return 'warning'
+    case 'OVERDUE':
+      return 'danger'
+    default:
+      return 'info'
+  }
+}
+
+// 等待时长：后端给秒数，这里只转成“X 分钟”（不足 1 分钟显示“不足 1 分钟”）
+export function formatWaitingDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return '—'
+  const safe = Math.max(0, Math.floor(seconds))
+  if (safe < 60) return '不足 1 分钟'
+  return `${Math.floor(safe / 60)} 分钟`
+}
+
+export const CREDIBILITY_LABELS: Record<string, string> = {
+  FACT_CONFIRMED: '事实确认',
+  CROSS_VERIFIED: '交叉验证',
+  AGENT_INFERRED: 'Agent 推断',
+  INSUFFICIENT: '证据不足',
+  QUERY_FAILED: '查询失败',
+}
+
+// 可信度判定规则说明（与后端 EvidenceCredibilityService 规则表一致，仅用于 tooltip 解释）
+export const CREDIBILITY_RULES: Record<string, string> = {
+  FACT_CONFIRMED: '工具原文含关键事实：剧本事实片段、账号完整状态字段、登录原因码原文或人工回执原文',
+  CROSS_VERIFIED: 'finding 引用证据原文片段，且任务内另有不同工具的成功证据步互相印证（无否定表述）',
+  AGENT_INFERRED: '步骤已完成且有 finding，但未直接确认关键事实、也无原文引用互证（模型概括）',
+  INSUFFICIENT: '无证据原文，或步骤未执行/等待人工/已跳过/被拒绝',
+  QUERY_FAILED: '工具返回失败文案，或 tool_audit 最新状态为 TIMEOUT/ERROR/UNKNOWN',
+}
+
+export function credibilityLabel(code: string | null | undefined, fallback?: string | null): string {
+  if (fallback) return fallback
+  if (!code) return '证据不足'
+  return CREDIBILITY_LABELS[code] ?? code
+}
+
+export function credibilityTagType(code: string | null | undefined): 'success' | 'primary' | 'warning' | 'danger' | 'info' {
+  switch (code) {
+    case 'FACT_CONFIRMED':
+      return 'success'
+    case 'CROSS_VERIFIED':
+      return 'primary'
+    case 'AGENT_INFERRED':
+      return 'warning'
+    case 'QUERY_FAILED':
+      return 'danger'
+    default:
+      return 'info'
+  }
+}
