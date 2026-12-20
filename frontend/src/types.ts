@@ -207,3 +207,51 @@ export interface HandbookQaResponse {
   answer: string
   citations: HandbookCitation[]
 }
+
+// ===== 控制台登录与 RBAC（运维人员体系，与 auth_demo 业务账号无关） =====
+
+export type ConsoleRole = 'OBSERVER' | 'OPERATOR' | 'ADMIN'
+
+export interface ConsoleUser {
+  id: number
+  username: string
+  role: ConsoleRole
+  enabled: boolean
+  created_at: string
+}
+
+export interface ConsoleMe {
+  id: number
+  username: string
+  role: ConsoleRole
+  expires_at: string
+}
+
+export interface ConsoleLoginResponse {
+  token: string
+  expires_at: string
+  user: {
+    id: number
+    username: string
+    role: ConsoleRole
+  }
+}
+
+export interface AuditLogItem {
+  id: number
+  operator: string
+  role: string | null
+  action: string
+  target_type: string | null
+  target_id: string | null
+  detail: string | null
+  result: 'SUCCESS' | 'FAIL' | string
+  created_at: string
+}
+
+export interface AuditLogPage {
+  total: number
+  page: number
+  size: number
+  items: AuditLogItem[]
+}

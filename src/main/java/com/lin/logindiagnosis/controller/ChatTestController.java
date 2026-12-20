@@ -1,5 +1,7 @@
 package com.lin.logindiagnosis.controller;
 
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import dev.langchain4j.model.chat.ChatModel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +18,7 @@ public class ChatTestController {
 
     // @RequestParam：取地址栏 ?msg= 后面的内容，比如 /api/chat?msg=你好
     @GetMapping("/api/chat")
+    @RequireRole(ConsoleRole.OBSERVER)
     public String chat(@RequestParam String msg) {
         // chat() 就是把一句话发给模型、拿回一句话，最核心的调用就长这样
         return chatModel.chat(msg);

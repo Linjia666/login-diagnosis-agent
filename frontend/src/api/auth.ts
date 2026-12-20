@@ -1,19 +1,22 @@
-// auth-service（8082）接口封装：一律走 /auth-api 代理前缀
+// 登录测试台接口封装：不再直连 auth-service，统一走主工程 /agent-api/api/console/auth/** 代理
+// 控制台 token 由 http.ts 自动加在 Authorization 头；业务账号自己的 token 通过 X-LoginLab-Token 传递
 import { ApiError, describeError, isGatewayUnavailable, requestJson, requestRaw } from './http'
 import type { ExpireTokenResponse, LoginResponse, MeResponse, ProbeResult, RegisterResponse } from '../types'
 
-// 注册：业务成败都返回 200，靠 success 区分
+const AUTH_PROXY_BASE = '/agent-api/api/console/auth'
+
+// 注册：业务成败都返回 200，靠 success 区分；需控制台 OPERATOR+
 export function register(username: string, password: string): Promise<RegisterResponse> {
-  return requestJson<RegisterResponse>('/auth-api/api/auth/register', {
+  return requestJson<RegisterResponse>(`${AUTH_PROXY_BASE}/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   })
 }
 
-// 登录：错密码/锁定等业务失败同样是 200，靠 success / failReason 区分
+// 登录：错密码/锁定等业务失败同样是 200，靠 success / failReason 区分；需控制台 OPERATOR+
 export function login(username: string, password: string): Promise<LoginResponse> {
-  return requestJson<LoginResponse>('/auth-api/api/auth/login', {
+  return requestJson<LoginResponse>(`${AUTH_PROXY_BASE}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -21,15 +24,16 @@ export function login(username: string, password: string): Promise<LoginResponse
 }
 
 // /me：令牌过期/无效时后端返回 401 + JSON（也是业务口径），不抛错，返回 HTTP 状态码 + 响应体
+// 业务 token 放 X-LoginLab-Token（控制台 token 由 http.ts 放在 Authorization，避免两个体系混用）
 export async function fetchMe(token: string): Promise<{ status: number; body: MeResponse }> {
-  const raw = await requestRaw('/auth-api/api/auth/me', {
+  const raw = await requestRaw(`${AUTH_PROXY_BASE}/me`, {
     method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { 'X-LoginLab-Token': token },
   })
   if (isGatewayUnavailable(raw)) {
     throw new ApiError(
       'network',
-      `服务无响应或未启动（HTTP ${raw.status}）：/auth-api/api/auth/me`,
+      `服务无响应或未启动（HTTP ${raw.status}）：${AUTH_PROXY_BASE}/me`,
       raw.status,
       raw.text,
     )
@@ -40,22 +44,18 @@ export async function fetchMe(token: string): Promise<{ status: number; body: Me
   return { status: raw.status, body: raw.data as MeResponse }
 }
 
-// 令最新令牌过期：只改令牌过期标记，本身不产生事件；必须随后带该 token 调 /me 才触发 TOKEN_EXPIRED
+// 令最新令牌过期：只改令牌过期标记，本身不产生事件；必须随后带该 token 调 /me 才触发 TOKEN_EXPIRED；需控制台 OPERATOR+
 export function expireToken(username: string): Promise<ExpireTokenResponse> {
   return requestJson<ExpireTokenResponse>(
-    `/auth-api/api/admin/expire-token?username=${encodeURIComponent(username)}`,
+    `${AUTH_PROXY_BASE}/expire-token?username=${encodeURIComponent(username)}`,
     { method: 'POST' },
   )
 }
 
-// 探活：auth 没有 health 接口，不带 token 调 /me，预期 401。
-// 收到 401（或其他非 5xx 响应）即视为服务存活；网络错误/超时/代理 5xx 视为挂掉。
+// 探活：走主工程只读探活代理（白名单，无控制台 token 也可调用），主工程代理去访问 auth 的 /me 并返回存活状态 JSON
 export async function probeAuthAlive(timeoutMs = 3000): Promise<ProbeResult> {
   try {
-    const raw = await requestRaw('/auth-api/api/auth/me', { method: 'GET' }, timeoutMs)
-    if (raw.status === 401) return { alive: true, detail: 'HTTP 401（无 token 探活预期）' }
-    if (raw.status >= 500) return { alive: false, detail: `HTTP ${raw.status}（服务不可用）` }
-    return { alive: true, detail: `HTTP ${raw.status}（服务可达）` }
+    return await requestJson<ProbeResult>(`${AUTH_PROXY_BASE}/probe`, { method: 'GET' }, timeoutMs)
   } catch (e) {
     return { alive: false, detail: describeError(e) }
   }

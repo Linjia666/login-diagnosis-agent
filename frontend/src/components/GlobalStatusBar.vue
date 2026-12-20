@@ -15,7 +15,7 @@ async function refresh(): Promise<void> {
   if (inFlight) return
   inFlight = true
   try {
-    // 两个探活并行：主工程 200 OK；auth 无 token 调 /me 预期 401
+    // 两个探活并行：主工程 /api/health；auth 经主工程 /api/console/auth/probe 转发 auth 的 /api/auth/me（401 即存活）
     const [agentRes, authRes] = await Promise.all([probeAgentHealth(), probeAuthAlive()])
     agent.state = agentRes.alive ? 'up' : 'down'
     agent.detail = agentRes.detail
@@ -61,6 +61,6 @@ onUnmounted(() => {
       <span class="status-text">{{ stateText(auth.state) }}</span>
       <span class="status-detail">{{ auth.detail }}</span>
     </span>
-    <span class="status-note">每 5 秒自动探活 · 主工程 /api/health，auth 无 token 调 /api/auth/me（401 即存活）</span>
+    <span class="status-note">每 5 秒自动探活 · 主工程 /api/health，登录服务经主工程 /api/console/auth/probe 转发 auth /api/auth/me（401 即存活）</span>
   </div>
 </template>

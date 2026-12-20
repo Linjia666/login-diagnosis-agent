@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { eventApiErrorText, getEventDetail, reprocessEvent } from '../api/events'
+import { hasRole } from '../auth/consoleSession'
 import type { EventDetail, ReprocessOutcome } from '../types'
 import { formatBackendTime, taskStatusLabel } from '../utils/format'
 import {
@@ -28,6 +29,9 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
+
+// 单事件重处理需 OPERATOR+：前端禁用仅提示，服务端 403 为准
+const canOperate = computed(() => hasRole('OPERATOR'))
 
 const detail = ref<EventDetail | null>(null)
 const loading = ref(false)
@@ -77,6 +81,11 @@ function goTask(): void {
 async function onReprocess(): Promise<void> {
   const current = detail.value
   if (!current || reprocessing.value || !current.reprocess_allowed) return
+  if (!canOperate.value) {
+    actionError.value = '当前角色为只读观察员（OBSERVER），无权重新处理事件（需要 OPERATOR 及以上角色）'
+    ElMessage.warning(actionError.value)
+    return
+  }
   const eventId = current.event_id
   try {
     await ElMessageBox.confirm(
@@ -280,11 +289,18 @@ defineExpose({ reload: () => fetchDetail(false) })
         />
         <template v-if="detail.reprocess_allowed">
           <div class="reprocess-row">
-            <el-button type="warning" :loading="reprocessing" :disabled="reprocessing" @click="onReprocess">
+            <el-button
+              type="warning"
+              :loading="reprocessing"
+              :disabled="reprocessing || !canOperate"
+              :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
+              @click="onReprocess"
+            >
               {{ reprocessing ? '重新处理中（可能涉及模型规划，请稍候…）' : '重新处理' }}
             </el-button>
             <span class="muted small">
               仅 CREATE_FAILED 或接收满 5 分钟的 RECEIVED 且未挂任务的事件可重处理；点击后有二次确认。
+              <template v-if="!canOperate">当前角色只读，按钮已禁用（服务端 403 兜底）。</template>
             </span>
           </div>
         </template>

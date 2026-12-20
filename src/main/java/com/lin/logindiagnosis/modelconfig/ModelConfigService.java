@@ -1,5 +1,6 @@
 package com.lin.logindiagnosis.modelconfig;
 
+import com.lin.logindiagnosis.console.ConsoleContext;
 import com.lin.logindiagnosis.mapper.ModelConfigMapper;
 import com.lin.logindiagnosis.mapper.ModelSwitchHistoryMapper;
 import org.slf4j.Logger;
@@ -15,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 // 模型配置服务：列表/新增/编辑/删除/克隆/测试连接/设为当前/历史/回滚
-// 权限口径：当前无登录/RBAC，created_by 与 operator 固定 local-admin（本地演示），不冒充真实用户体系
+// 权限口径：控制台 RBAC 在接口层校验；created_by 与切换历史 operator 记录当前登录用户名（无登录态的启动种子仍用 local-admin，历史数据保留）
 // 切换口径：测试连接通过 → 构建新 Bundle → 事务内改 active 与写 history → 提交后切换运行时 volatile 引用
 // 安全：接口视图只含掩码，任何响应/日志都不带密文与明文 key
 @Service
@@ -23,8 +24,13 @@ public class ModelConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(ModelConfigService.class);
 
-    // 本地演示环境的固定操作人（正式权限四期补）
-    public static final String OPERATOR = "local-admin";
+    // 仅用于启动种子（无控制台登录态）；历史数据中的 local-admin 保留不改
+    public static final String LEGACY_OPERATOR = "local-admin";
+
+    // 取当前登录操作人：经控制台发起的操作必须是真实控制台用户名；启动阶段无登录态才回退 local-admin
+    private String currentOperator() {
+        return ConsoleContext.usernameOr(LEGACY_OPERATOR);
+    }
 
     private static final int MAX_REASON_LENGTH = 500;
 
@@ -85,10 +91,10 @@ public class ModelConfigService {
         param.put("baseUrl", baseUrl);
         param.put("modelName", modelName);
         param.put("apiKeyCipher", crypto.encrypt(apiKey));
-        param.put("createdBy", OPERATOR);
+        param.put("createdBy", currentOperator());
         configMapper.insertConfig(param);
         long id = ((Number) param.get("id")).longValue();
-        log.info("模型配置新增：id={} name={} provider={} model={}", id, name, provider, modelName);
+        log.info("模型配置新增：id={} name={} provider={} model={} operator={}", id, name, provider, modelName, currentOperator());
         return view(requireRow(id));
     }
 
@@ -182,10 +188,10 @@ public class ModelConfigService {
         param.put("baseUrl", source.get("base_url"));
         param.put("modelName", source.get("model_name"));
         param.put("apiKeyCipher", source.get("api_key_cipher"));
-        param.put("createdBy", OPERATOR);
+        param.put("createdBy", currentOperator());
         configMapper.insertConfig(param);
         long newId = ((Number) param.get("id")).longValue();
-        log.info("模型配置克隆：sourceId={} newId={} name={}", id, newId, newName);
+        log.info("模型配置克隆：sourceId={} newId={} name={} operator={}", id, newId, newName, currentOperator());
         return view(requireRow(newId));
     }
 
@@ -270,10 +276,11 @@ public class ModelConfigService {
             throw new ModelConfigException(409, "该配置已是当前生效配置");
         }
 
+        String actor = currentOperator();
         Map<String, Object> historyParam = new HashMap<>();
         historyParam.put("fromConfigId", fromId);
         historyParam.put("toConfigId", target.id());
-        historyParam.put("operator", OPERATOR);
+        historyParam.put("operator", actor);
         historyParam.put("reason", reason);
         transactionTemplate.executeWithoutResult(status -> {
             configMapper.clearActive();
@@ -292,7 +299,7 @@ public class ModelConfigService {
         result.put("history_id", historyId);
         result.put("latency_ms", test.latencyMs());
         log.info("模型配置{}成功：fromConfigId={} toConfigId={} historyId={} operator={} latencyMs={}",
-                actionLabel, fromId, target.id(), historyId, OPERATOR, test.latencyMs());
+                actionLabel, fromId, target.id(), historyId, actor, test.latencyMs());
         return result;
     }
 

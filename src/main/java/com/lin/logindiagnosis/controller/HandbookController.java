@@ -1,6 +1,8 @@
 package com.lin.logindiagnosis.controller;
 
 import com.lin.logindiagnosis.agent.HandbookAgent;
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import com.lin.logindiagnosis.service.HandbookQaService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -21,12 +23,14 @@ public class HandbookController {
 
     // 原问答接口保持纯文本返回不变
     @GetMapping("/api/handbook/ask")
+    @RequireRole(ConsoleRole.OBSERVER)
     public String ask(@RequestParam String question) {
         return handbookAgent.ask(question);
     }
 
     // 带引用片段的问答：{question, answer, citations:[{chapter, snippet}]}；问题为空（含缺参）返回 400
     @GetMapping("/api/handbook/qa")
+    @RequireRole(ConsoleRole.OBSERVER)
     public ResponseEntity<Object> qa(@RequestParam(required = false, defaultValue = "") String question) {
         if (question.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "INVALID_QUESTION"));

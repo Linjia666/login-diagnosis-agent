@@ -1,6 +1,8 @@
 package com.lin.logindiagnosis.controller;
 
 import com.lin.logindiagnosis.agent.SupervisorAgent;
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import com.lin.logindiagnosis.context.RequestContext;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +18,7 @@ public class SupervisorController {
     private final SupervisorAgent supervisorAgent;
 
     @PostMapping("/api/ask")
+    @RequireRole(ConsoleRole.OBSERVER)
     public String ask(@RequestBody AskRequest request) {
         // 先把身份放进请求上下文：主管在调用链深处调工具时，靠它知道这单是谁的
         // userId/sessionId 都可选，不传就走默认值，老请求行为不变

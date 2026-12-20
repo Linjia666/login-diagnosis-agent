@@ -161,3 +161,42 @@ SET @ddl_model_version = IF(@col_model_version = 0,
 PREPARE stmt_model_version FROM @ddl_model_version;
 EXECUTE stmt_model_version;
 DEALLOCATE PREPARE stmt_model_version;
+
+-- 控制台用户表（运维人员，与 auth_demo 的业务账号完全分离）：密码只存 BCrypt 哈希
+CREATE TABLE IF NOT EXISTS sys_user (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    username VARCHAR(64) NOT NULL COMMENT '控制台登录用户名',
+    password_hash VARCHAR(100) NOT NULL COMMENT 'BCrypt 密码哈希，绝不回传前端',
+    role VARCHAR(16) NOT NULL COMMENT '角色：OBSERVER / OPERATOR / ADMIN',
+    enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 启用 / 0 禁用',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_sys_user_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台用户表';
+
+-- 控制台会话表：只存 token 的 SHA-256 哈希，明文 token 仅在登录响应返回一次
+CREATE TABLE IF NOT EXISTS sys_session (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    token_hash CHAR(64) NOT NULL COMMENT 'SHA-256(token) 十六进制',
+    user_id BIGINT NOT NULL COMMENT '关联 sys_user.id',
+    expires_at DATETIME(3) NOT NULL COMMENT '过期时间（登录时间 + 8 小时）',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_session_token_hash (token_hash),
+    KEY idx_session_user (user_id),
+    KEY idx_session_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台会话表';
+
+-- 控制台审计日志表：记录关键操作、越权拒绝与结果；detail 已脱敏，不含密码/token/API Key
+CREATE TABLE IF NOT EXISTS audit_log (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    operator VARCHAR(64) NOT NULL COMMENT '操作人用户名（匿名/失败登录为尝试的用户名或 anonymous）',
+    role VARCHAR(16) NULL COMMENT '操作时的角色',
+    action VARCHAR(64) NOT NULL COMMENT '动作码，如 LOGIN_SUCCESS / UNLOCK / MODEL_CONFIG_ACTIVATE / ACCESS_DENIED',
+    target_type VARCHAR(32) NULL COMMENT '目标类型，如 TASK / EVENT / MODEL_CONFIG / AUTH_ACCOUNT / API',
+    target_id VARCHAR(100) NULL COMMENT '目标标识（任务号、事件号、配置 id、用户名、请求路径等）',
+    detail TEXT NULL COMMENT '脱敏详情（JSON 文本）',
+    result VARCHAR(16) NOT NULL COMMENT 'SUCCESS / FAIL',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_audit_created (created_at),
+    KEY idx_audit_operator (operator),
+    KEY idx_audit_action (action)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台审计日志表';

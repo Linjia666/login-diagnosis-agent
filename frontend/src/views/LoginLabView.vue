@@ -5,16 +5,23 @@ import { ElMessage, ElNotification } from 'element-plus'
 import { expireToken, fetchMe, login, register } from '../api/auth'
 import { listTasks, unlockAccount } from '../api/agent'
 import { describeError } from '../api/http'
+import { hasRole } from '../auth/consoleSession'
 import type { MeResponse, TaskSummary } from '../types'
 import { formatBackendTime, isPlaybook, maskToken, planSourceLabel, taskStatusLabel } from '../utils/format'
 
 // 固定“错误密码”仅用于一键模拟故障，不是任何真实凭据
 const WRONG_PASSWORD = 'fe_wrong_password'
 
+// 权限口径：控制台 OBSERVER 只读（可查 /me 与看任务），登录测试台的写操作（注册/登录/expire-token/解锁）需 OPERATOR+
+// 前端禁用仅作体验提示，最终以服务端 403 为准
+const canOperate = computed(() => hasRole('OPERATOR'))
+
 const router = useRouter()
 
 const username = ref('')
 const password = ref('')
+// 解锁原因选填，随 /api/admin/unlock 的 reason 参数提交并写入审计 detail
+const unlockReason = ref('')
 
 // token 只存在内存 ref 里：不写 localStorage / sessionStorage，也不 console.log
 const token = ref<string | null>(null)
@@ -268,13 +275,15 @@ async function onUnlock(): Promise<void> {
   if (!name) return
   loading.value = 'unlock'
   try {
-    const res = await unlockAccount(name)
+    const reason = unlockReason.value.trim()
+    const res = await unlockAccount(name, reason || undefined)
     addResult(
       '解锁账号 /api/admin/unlock（主工程转发 auth）',
       res.unlocked ? 'ok' : 'fail',
       [
         { label: 'username', value: res.username ?? '—' },
         { label: 'unlocked', value: String(res.unlocked) },
+        { label: 'reason（选填）', value: reason || '—' },
         { label: 'error', value: res.error ?? '—' },
       ],
       res,
@@ -385,6 +394,21 @@ onUnmounted(() => {
       show-icon
       title="token 只保存在当前页面内存（不写 localStorage / sessionStorage，也不打印到 console）；页面仅显示前 4 后 4 掩码。"
     />
+    <el-alert
+      v-if="!canOperate"
+      class="section-card"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="当前角色为只读观察员（OBSERVER）：写操作按钮（注册 / 登录 / 错密码模拟 / 令牌置过期 / 解锁）已禁用，仅可查看 /me 与任务列表；即使绕过前端禁用，服务端也会返回 403。"
+    />
+    <el-alert
+      class="section-card"
+      type="info"
+      :closable="false"
+      show-icon
+      title="本页 token 是被诊断业务账号（auth-service）的登录令牌，与顶部控制台登录会话（运维人员）是两套独立体系；所有请求仍会自动携带控制台登录 token 供后端鉴权与审计。"
+    />
 
     <el-row :gutter="16">
       <el-col :xs="24" :lg="11">
@@ -400,6 +424,15 @@ onUnmounted(() => {
             <el-form-item label="密码">
               <el-input v-model="password" type="password" show-password placeholder="注册 / 登录用密码" />
             </el-form-item>
+            <el-form-item label="解锁原因">
+              <el-input
+                v-model="unlockReason"
+                maxlength="200"
+                clearable
+                placeholder="解锁原因（选填，写入审计 detail）"
+                :disabled="!canOperate"
+              />
+            </el-form-item>
           </el-form>
 
           <div class="op-group">
@@ -408,7 +441,8 @@ onUnmounted(() => {
               <el-button
                 type="primary"
                 :loading="loading === 'register'"
-                :disabled="!!loading && loading !== 'register'"
+                :disabled="!canOperate || (!!loading && loading !== 'register')"
+                :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
                 @click="onRegister"
               >
                 注册
@@ -417,7 +451,8 @@ onUnmounted(() => {
                 type="primary"
                 plain
                 :loading="loading === 'login'"
-                :disabled="!!loading && loading !== 'login'"
+                :disabled="!canOperate || (!!loading && loading !== 'login')"
+                :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
                 @click="onLogin"
               >
                 登录
@@ -439,7 +474,8 @@ onUnmounted(() => {
                 type="warning"
                 plain
                 :loading="loading === 'wrong'"
-                :disabled="!!loading && loading !== 'wrong'"
+                :disabled="!canOperate || (!!loading && loading !== 'wrong')"
+                :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
                 @click="onWrongPasswordOnce"
               >
                 错密码登录一次（已点 {{ wrongClickCount }} 次）
@@ -448,7 +484,8 @@ onUnmounted(() => {
                 type="warning"
                 plain
                 :loading="loading === 'expire'"
-                :disabled="!!loading && loading !== 'expire'"
+                :disabled="!canOperate || (!!loading && loading !== 'expire')"
+                :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
                 @click="onExpireAndTrigger"
               >
                 令牌置过期并触发
@@ -457,7 +494,8 @@ onUnmounted(() => {
                 type="danger"
                 plain
                 :loading="loading === 'unlock'"
-                :disabled="!!loading && loading !== 'unlock'"
+                :disabled="!canOperate || (!!loading && loading !== 'unlock')"
+                :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
                 @click="onUnlock"
               >
                 解锁账号
@@ -465,7 +503,7 @@ onUnmounted(() => {
             </div>
             <div class="hint muted">
               错密码连点 3 次：前两次 PASSWORD_WRONG，第 3 次 ACCOUNT_LOCKED；令牌置过期先调
-              auth expire-token，成功后再带当前 token 调 /me 触发事件；解锁走主工程 /api/admin/unlock。
+              auth expire-token，成功后再带当前 token 调 /me 触发事件；解锁走主工程 /api/admin/unlock（可填可选原因写入审计）。
             </div>
           </div>
 

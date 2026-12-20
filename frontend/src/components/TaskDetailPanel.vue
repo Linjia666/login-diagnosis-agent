@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getTask, resumeTask, unlockAccount } from '../api/agent'
 import { describeError } from '../api/http'
+import { hasRole } from '../auth/consoleSession'
 import type { TaskDetail, TaskStep } from '../types'
 import {
   TASK_FLOW_CHAIN,
@@ -29,6 +30,10 @@ const resumeLoading = ref(false)
 const unlockError = ref<string | null>(null)
 const resumeNotice = ref<string | null>(null)
 const expandedSteps = ref<Record<number, boolean>>({})
+// 解锁并继续（unlock + resume）需 OPERATOR+：前端禁用仅提示，服务端 403 为准
+const canOperate = computed(() => hasRole('OPERATOR'))
+// 解锁原因选填，写入主工程 /api/admin/unlock 的审计 detail
+const unlockReason = ref('')
 
 // 详情轮询定时器：约 2 秒一次；任务到 CONCLUDED/BUDGET_EXCEEDED 后停止；组件卸载必须清零
 let detailTimer: number | undefined
@@ -160,6 +165,10 @@ async function init(): Promise<void> {
 async function unlockAndResume(): Promise<void> {
   const current = detail.value
   if (!current || resumeLoading.value) return
+  if (!canOperate.value) {
+    unlockError.value = '当前角色为只读观察员（OBSERVER），无权解锁或继续任务（需要 OPERATOR 及以上角色）'
+    return
+  }
   const taskId = current.id
   const username = (current.target_username ?? '').trim()
   unlockError.value = null
@@ -170,11 +179,12 @@ async function unlockAndResume(): Promise<void> {
   }
   resumeLoading.value = true
   try {
-    // 第一步：解锁必须走主工程 /api/admin/unlock（经 /agent-api 代理，字段 unlocked）
+    // 第一步：解锁必须走主工程 /api/admin/unlock（经 /agent-api 代理，字段 unlocked）；reason 选填写入审计
     let unlockOk = false
     let unlockFailReason = ''
     try {
-      const unlockRes = await unlockAccount(username)
+      const reason = unlockReason.value.trim()
+      const unlockRes = await unlockAccount(username, reason || undefined)
       if (!mounted || props.taskId !== taskId) return
       unlockOk = unlockRes.unlocked
       unlockFailReason = unlockRes.error || '主工程返回 unlocked=false'
@@ -330,8 +340,26 @@ onBeforeUnmount(() => {
             点击按钮将先调主工程 /api/admin/unlock 解锁 {{ detail.target_username }}，只有 unlocked=true 才会调用
             resume；模型处理期间按钮禁用并持续轮询详情。
           </div>
+          <div class="muted">
+            解锁并继续需 OPERATOR 及以上角色；当前角色无权限时按钮禁用（服务端仍会返回 403 兜底）。
+          </div>
+          <el-input
+            v-model="unlockReason"
+            size="small"
+            maxlength="200"
+            clearable
+            class="unlock-reason"
+            placeholder="解锁原因（选填，写入审计 detail）"
+            :disabled="!canOperate || resumeLoading"
+          />
         </div>
-        <el-button type="warning" :loading="resumeLoading" :disabled="resumeLoading" @click="unlockAndResume">
+        <el-button
+          type="warning"
+          :loading="resumeLoading"
+          :disabled="resumeLoading || !canOperate"
+          :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
+          @click="unlockAndResume"
+        >
           {{ resumeLoading ? '解锁并继续中（模型处理中，请稍候…）' : '解锁并继续' }}
         </el-button>
       </div>
@@ -563,6 +591,11 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 240px;
   font-size: 13px;
+}
+
+.unlock-reason {
+  margin-top: 6px;
+  max-width: 320px;
 }
 
 .detail-section {

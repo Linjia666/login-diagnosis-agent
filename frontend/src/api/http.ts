@@ -1,9 +1,8 @@
 // 统一 HTTP 封装：原生 fetch + AbortController 超时，不引入额外依赖
-// 错误分类（页面据此给出不同提示）：
-//   timeout —— 请求超时（服务卡住或网络过慢）
-//   network —— 连不上（后端没起、代理连不到目标服务等）
-//   http    —— 服务返回非 2xx 且带业务响应体
-//   parse   —— 响应不是合法 JSON
+// 控制台登录后自动在所有请求上附带 Authorization: Bearer <console token>（从 sessionStorage 读取）；
+// 收到 401 + CONSOLE_UNAUTHORIZED 时清除本地 token 并通知路由跳登录（登录失败 401 与业务 /me 401 不触发）
+import { getConsoleToken, setConsoleToken } from '../auth/tokenStore'
+
 export type ApiErrorKind = 'timeout' | 'network' | 'http' | 'parse'
 
 export class ApiError extends Error {
@@ -31,6 +30,33 @@ export interface RawResponse {
   data: unknown
 }
 
+// 401 会话失效回调：由路由模块注册，避免 http 层直接依赖 router
+let consoleUnauthorizedHandler: (() => void) | null = null
+
+export function setConsoleUnauthorizedHandler(handler: (() => void) | null): void {
+  consoleUnauthorizedHandler = handler
+}
+
+// 统一附加控制台 token：登录接口本身不带头；调用方已显式设置 Authorization 时尊重原值（如业务探测）
+function withConsoleAuth(url: string, init: RequestInit): RequestInit {
+  const token = getConsoleToken()
+  if (!token || url.includes('/api/console/login')) return init
+  const headers = new Headers(init.headers ?? {})
+  if (!headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+  return { ...init, headers }
+}
+
+// 后端统一错误体 {"error":"CODE","message":"中文说明"}：优先取 message 作为用户可读文案
+function serverMessageOf(data: unknown): string | null {
+  if (data && typeof data === 'object') {
+    const obj = data as { message?: unknown }
+    if (typeof obj.message === 'string' && obj.message.trim() !== '') return obj.message.trim()
+  }
+  return null
+}
+
 export async function requestRaw(
   url: string,
   init: RequestInit = {},
@@ -38,10 +64,11 @@ export async function requestRaw(
 ): Promise<RawResponse> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const finalInit = withConsoleAuth(url, init)
   try {
     let response: Response
     try {
-      response = await fetch(url, { ...init, signal: controller.signal })
+      response = await fetch(url, { ...finalInit, signal: controller.signal })
     } catch (e) {
       if (controller.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
         throw new ApiError('timeout', `请求超时（${Math.round(timeoutMs / 1000)} 秒）：${url} 无响应`)
@@ -66,6 +93,12 @@ export async function requestRaw(
         // 非 JSON 正文保留在 text 中，由调用方决定怎么处理（例如 /api/health 返回纯文本 OK）
         data = null
       }
+    }
+    // 仅控制台会话失效（CONSOLE_UNAUTHORIZED）才自动登出并跳登录；登录失败 401 与业务 /me 401 不触发
+    if (response.status === 401 && data && typeof data === 'object'
+      && (data as { error?: unknown }).error === 'CONSOLE_UNAUTHORIZED') {
+      setConsoleToken(null)
+      consoleUnauthorizedHandler?.()
     }
     return { status: response.status, ok: response.ok, text, data }
   } finally {
@@ -96,7 +129,8 @@ export async function requestJson<T>(
         raw.text,
       )
     }
-    const detail = raw.data !== null ? JSON.stringify(raw.data) : raw.text.slice(0, 200)
+    const detail = serverMessageOf(raw.data)
+      ?? (raw.data !== null ? JSON.stringify(raw.data) : raw.text.slice(0, 200))
     throw new ApiError('http', `请求失败（HTTP ${raw.status}）：${detail}`, raw.status, raw.text)
   }
   if (raw.data === null) {

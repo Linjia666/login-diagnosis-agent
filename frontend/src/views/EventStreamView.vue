@@ -10,6 +10,7 @@ import {
   reprocessEvent,
 } from '../api/events'
 import type { EventDetail, EventItem, EventStats, ReprocessOutcome } from '../types'
+import { hasRole } from '../auth/consoleSession'
 import { formatBackendTime } from '../utils/format'
 import {
   EVENT_STATUS_META,
@@ -27,6 +28,8 @@ import {
 // 不改事件处理规则与防风暴逻辑；合并/可重处理标记全部使用后端计算列（is_merged / reprocess_allowed）
 const route = useRoute()
 const router = useRouter()
+// 单事件重处理需 OPERATOR+（批量 reprocess 走内部密钥通道不经前端）；前端禁用仅提示，服务端 403 为准
+const canOperate = computed(() => hasRole('OPERATOR'))
 
 const EVENT_LIST_LIMIT = 100
 const AUTO_REFRESH_MS = 5000
@@ -182,6 +185,11 @@ function goTask(taskId: number): void {
 
 async function onReprocess(row: EventItem): Promise<void> {
   if (!row.reprocess_allowed || reprocessingId.value !== null) return
+  if (!canOperate.value) {
+    actionError.value = '当前角色为只读观察员（OBSERVER），无权重新处理事件（需要 OPERATOR 及以上角色）'
+    ElMessage.warning(actionError.value)
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确认重新处理事件「${shortEventId(row.event_id)}」（${row.username} / ${row.fail_reason}，当前 ${eventStatusLabel(row.process_status)}）？\n后端将复用现有事件处理规则重新处理这一条；已关联任务的事件会被幂等跳过。`,
@@ -436,7 +444,8 @@ onUnmounted(() => {
                 type="warning"
                 size="small"
                 :loading="reprocessingId === row.event_id"
-                :disabled="reprocessingId !== null"
+                :disabled="reprocessingId !== null || !canOperate"
+                :title="canOperate ? '' : '需要运维操作员（OPERATOR）及以上角色'"
                 @click.stop="onReprocess(row)"
               >
                 重新处理
@@ -451,6 +460,7 @@ onUnmounted(() => {
         </el-table>
         <div class="table-foot muted small">
           时间字段为接口原样返回的数据库本地时间（事件接口按 LocalDateTime 输出，与任务详情的 UTC 挂账口径不同）；点击任意行打开事件详情（含关联任务与重处理）。
+          重新处理需 OPERATOR 及以上角色；只读观察员（OBSERVER）按钮已禁用，仅作体验提示，服务端 403 才是最终依据。
         </div>
       </template>
     </el-card>

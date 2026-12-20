@@ -19,12 +19,15 @@ import type {
   ModelSwitchHistory,
   ModelTestResult,
 } from '../types'
+import { hasRole } from '../auth/consoleSession'
 import { formatBackendTime } from '../utils/format'
 import { MODEL_PRESETS, findPreset, providerLabel } from '../utils/modelPresets'
 
 // 模型设置页：新增/编辑/克隆/删除配置、测试连接、设为当前（二次确认）、切换历史与回滚
-// 权限口径：本地演示环境无登录/RBAC，操作人由后端固定 local-admin（正式权限四期补）
+// 权限口径（四期 4a 起）：读取（列表/切换历史）OBSERVER+；写操作（新增/编辑/克隆/删除/测试连接/设为当前/回滚）仅 ADMIN；
+// 操作人/created_by 由后端记录为当前登录用户名（历史 local-admin 数据保留不改）；前端禁用仅体验，服务端 403 为准
 // 切换范围：只切对话模型（含记忆提炼），Embedding 不随切换
+const canAdmin = computed(() => hasRole('ADMIN'))
 
 const configs = ref<ModelConfig[]>([])
 const history = ref<ModelSwitchHistory[]>([])
@@ -119,6 +122,10 @@ async function loadAll(showLoading = false): Promise<void> {
 }
 
 function openCreate(): void {
+  if (!canAdmin.value) {
+    ElMessage.warning('模型配置写操作仅管理员（ADMIN）可用')
+    return
+  }
   const preset = MODEL_PRESETS[0]
   form.id = null
   form.version = null
@@ -366,7 +373,7 @@ onMounted(() => {
       :closable="false"
       show-icon
       class="page-alert"
-      title="本地演示环境：无登录/RBAC，页面操作人固定记录为 local-admin（正式权限四期补）；设为当前/回滚均有二次确认，不冒充真实用户体系。"
+      title="控制台已启用登录与 RBAC：模型配置写操作（新增/编辑/克隆/删除/测试连接/设为当前/回滚）仅 ADMIN 可用，只读/运维角色按钮已禁用；操作人记录为当前登录用户名（历史 local-admin 数据保留不改）。前端禁用仅体验，服务端 403 为准。"
     />
     <el-alert
       type="warning"
@@ -405,7 +412,15 @@ onMounted(() => {
       <template #header>
         <div class="card-head">
           <strong>模型配置列表（{{ configs.length }} 条）</strong>
-          <el-button type="primary" size="small" :disabled="anyBusy" @click="openCreate">新增配置</el-button>
+          <el-button
+            type="primary"
+            size="small"
+            :disabled="anyBusy || !canAdmin"
+            :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
+            @click="openCreate"
+          >
+            新增配置
+          </el-button>
         </div>
       </template>
 
@@ -503,7 +518,8 @@ onMounted(() => {
                   type="primary"
                   size="small"
                   :loading="busyKey === `test-${row.id}`"
-                  :disabled="anyBusy && busyKey !== `test-${row.id}`"
+                  :disabled="!canAdmin || (anyBusy && busyKey !== `test-${row.id}`)"
+                  :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
                   @click="onTest(row)"
                 >
                   测试连接
@@ -513,12 +529,20 @@ onMounted(() => {
                   type="success"
                   size="small"
                   :loading="busyKey === `activate-${row.id}`"
-                  :disabled="row.active || anyBusy"
+                  :disabled="!canAdmin || row.active || anyBusy"
+                  :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
                   @click="onActivate(row)"
                 >
                   设为当前
                 </el-button>
-                <el-button link type="primary" size="small" :disabled="anyBusy" @click="openEdit(row)">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="!canAdmin || anyBusy"
+                  :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
+                  @click="openEdit(row)"
+                >
                   编辑
                 </el-button>
                 <el-button
@@ -526,7 +550,8 @@ onMounted(() => {
                   type="warning"
                   size="small"
                   :loading="busyKey === `clone-${row.id}`"
-                  :disabled="anyBusy"
+                  :disabled="!canAdmin || anyBusy"
+                  :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
                   @click="onClone(row)"
                 >
                   克隆
@@ -536,7 +561,8 @@ onMounted(() => {
                   type="danger"
                   size="small"
                   :loading="busyKey === `delete-${row.id}`"
-                  :disabled="row.active || anyBusy"
+                  :disabled="!canAdmin || row.active || anyBusy"
+                  :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
                   @click="onDelete(row)"
                 >
                   删除
@@ -556,7 +582,8 @@ onMounted(() => {
             size="small"
             type="warning"
             plain
-            :disabled="!canRollback"
+            :disabled="!canRollback || !canAdmin"
+            :title="canAdmin ? '' : '模型配置写操作仅管理员（ADMIN）可用'"
             :loading="busyKey === 'rollback'"
             @click="onRollback"
           >
@@ -565,7 +592,7 @@ onMounted(() => {
         </div>
       </template>
       <div class="muted table-foot">
-        每次“设为当前”或“回滚”写一条历史；回滚取最近一条历史的 from_config_id，再走一次测试连接 + 切换 + 写历史。操作人固定 local-admin（本地演示）。
+        每次“设为当前”或“回滚”写一条历史；回滚取最近一条历史的 from_config_id，再走一次测试连接 + 切换 + 写历史。操作人记录为当前登录用户名（历史 local-admin 数据保留不改）。
       </div>
       <el-table v-if="history.length > 0" :data="history" row-key="id" style="width: 100%">
         <el-table-column label="ID" width="70">

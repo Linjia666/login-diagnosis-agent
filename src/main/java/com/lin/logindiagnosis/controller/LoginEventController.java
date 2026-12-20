@@ -1,5 +1,8 @@
 package com.lin.logindiagnosis.controller;
 
+import com.lin.logindiagnosis.console.AuditService;
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import com.lin.logindiagnosis.service.LoginEventProcessor;
 import com.lin.logindiagnosis.service.LoginEventService;
 import lombok.Data;
@@ -27,15 +30,18 @@ public class LoginEventController {
 
     private final LoginEventService loginEventService;
     private final LoginEventProcessor loginEventProcessor;
+    private final AuditService auditService;
 
     // 内部鉴权密钥：与 auth-service 的 internal.api-key 同值，默认 dev-internal-key
     @Value("${events.internal-key:dev-internal-key}")
     private String internalKey;
 
     public LoginEventController(LoginEventService loginEventService,
-                                LoginEventProcessor loginEventProcessor) {
+                                LoginEventProcessor loginEventProcessor,
+                                AuditService auditService) {
         this.loginEventService = loginEventService;
         this.loginEventProcessor = loginEventProcessor;
+        this.auditService = auditService;
     }
 
     // 接收事件：403 密钥不符；400 关键字段缺失；200 新事件或重复事件；409 同 ID 不同内容
@@ -66,8 +72,9 @@ public class LoginEventController {
         return ResponseEntity.ok(Map.of("received", true, "duplicate", duplicate));
     }
 
-    // 单条事件详情（页面用）：基础字段 + is_merged / reprocess_allowed + 关联任务状态/结论；不存在返回 404
+    // 单条事件详情（页面用）：基础字段 + is_merged / reprocess_allowed + 关联任务状态/结论；不存在返回 404；OBSERVER+
     @GetMapping("/{eventId}")
+    @RequireRole(ConsoleRole.OBSERVER)
     public ResponseEntity<Map<String, Object>> findByEventId(@PathVariable String eventId) {
         Map<String, Object> event = loginEventService.findDetail(eventId);
         if (event == null) {
@@ -77,8 +84,9 @@ public class LoginEventController {
     }
 
     // 事件列表（页面用）：username/status 可选，limit 默认 10、服务端夹紧 1..200；
-    // status 传四状态之外的值返回 400 {"error":"INVALID_STATUS"}；排序为 received_at DESC, id DESC
+    // status 传四状态之外的值返回 400 {"error":"INVALID_STATUS"}；排序为 received_at DESC, id DESC；OBSERVER+
     @GetMapping
+    @RequireRole(ConsoleRole.OBSERVER)
     public ResponseEntity<Object> list(@RequestParam(required = false) String username,
                                        @RequestParam(required = false) String status,
                                        @RequestParam(defaultValue = "10") int limit) {
@@ -89,31 +97,49 @@ public class LoginEventController {
         return ResponseEntity.ok(loginEventService.findEvents(username, status, limit));
     }
 
-    // 可靠性概览（页面用）：各状态计数、最近一小时事件数、CREATE_FAILED 数，全部由数据库 SQL 聚合
+    // 可靠性概览（页面用）：各状态计数、最近一小时事件数、CREATE_FAILED 数，全部由数据库 SQL 聚合；OBSERVER+
     @GetMapping("/stats")
+    @RequireRole(ConsoleRole.OBSERVER)
     public Map<String, Object> stats() {
         return loginEventService.stats();
     }
 
     // 单条事件人工重处理（页面用）：不改规则，直接复用 LoginEventProcessor.processOne；
     // 已挂任务/非待处理状态返回 outcome=SKIPPED（幂等无副作用）；事件不存在返回 404；
-    // RECEIVED 未满 5 分钟（与 reprocess_allowed 计算列同口径）提前拒绝 409 {"error":"REPROCESS_TOO_EARLY"}，避免绕过阈值提前建单
+    // RECEIVED 未满 5 分钟（与 reprocess_allowed 计算列同口径）提前拒绝 409 {"error":"REPROCESS_TOO_EARLY"}，避免绕过阈值提前建单；OPERATOR+
     @PostMapping("/{eventId}/reprocess")
+    @RequireRole(ConsoleRole.OPERATOR)
     public ResponseEntity<Map<String, Object>> reprocessOne(@PathVariable String eventId) {
         Map<String, Object> before = loginEventService.findDetail(eventId);
         if (before == null) {
+            auditService.recordCurrent("EVENT_REPROCESS", "EVENT", eventId,
+                    AuditService.detail("reason", "EVENT_NOT_FOUND"), false);
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "EVENT_NOT_FOUND"));
         }
         if (loginEventService.isReprocessTooEarly(before)) {
+            auditService.recordCurrent("EVENT_REPROCESS", "EVENT", eventId,
+                    AuditService.detail("reason", "REPROCESS_TOO_EARLY", "username", before.get("username"),
+                            "process_status", before.get("process_status")), false);
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "REPROCESS_TOO_EARLY"));
         }
-        LoginEventProcessor.ProcessOutcome outcome = loginEventProcessor.processOne(eventId);
-        Map<String, Object> after = loginEventService.findDetail(eventId);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("event_id", eventId);
-        body.put("outcome", outcome.name());
-        body.put("event", after != null ? after : before);
-        return ResponseEntity.ok(body);
+        try {
+            LoginEventProcessor.ProcessOutcome outcome = loginEventProcessor.processOne(eventId);
+            Map<String, Object> after = loginEventService.findDetail(eventId);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("event_id", eventId);
+            body.put("outcome", outcome.name());
+            body.put("event", after != null ? after : before);
+            Map<String, Object> target = after != null ? after : before;
+            auditService.recordCurrent("EVENT_REPROCESS", "EVENT", eventId,
+                    AuditService.detail("username", target.get("username"), "fail_reason", target.get("fail_reason"),
+                            "outcome", outcome.name(), "process_status", target.get("process_status"),
+                            "task_id", target.get("task_id")), true);
+            return ResponseEntity.ok(body);
+        } catch (RuntimeException e) {
+            auditService.recordCurrent("EVENT_REPROCESS", "EVENT", eventId,
+                    AuditService.detail("username", before.get("username"), "error", e.getClass().getSimpleName()), false);
+            throw e;
+        }
     }
 
     // 重处理未处理事件：扫描 RECEIVED / CREATE_FAILED 且未挂任务的事件重新套规则；同样校验 X-Internal-Key

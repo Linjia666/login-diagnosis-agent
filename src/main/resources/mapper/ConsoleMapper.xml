@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lin.logindiagnosis.mapper.ConsoleMapper">
+
+    <!-- 控制台用户视图：含 password_hash，仅供服务端登录校验使用 -->
+    <resultMap id="userMap" type="java.util.LinkedHashMap">
+        <result column="id" property="id" javaType="java.lang.Long"/>
+        <result column="username" property="username" javaType="java.lang.String"/>
+        <result column="password_hash" property="password_hash" javaType="java.lang.String"/>
+        <result column="role" property="role" javaType="java.lang.String"/>
+        <result column="enabled" property="enabled" javaType="java.lang.Boolean"/>
+        <result column="created_at" property="created_at" javaType="java.time.LocalDateTime"/>
+    </resultMap>
+
+    <!-- 会话 + 用户当前角色/启用状态 -->
+    <resultMap id="sessionUserMap" type="java.util.LinkedHashMap">
+        <result column="session_id" property="session_id" javaType="java.lang.Long"/>
+        <result column="user_id" property="user_id" javaType="java.lang.Long"/>
+        <result column="username" property="username" javaType="java.lang.String"/>
+        <result column="role" property="role" javaType="java.lang.String"/>
+        <result column="enabled" property="enabled" javaType="java.lang.Boolean"/>
+        <result column="expires_at" property="expires_at" javaType="java.time.LocalDateTime"/>
+        <result column="token_hash" property="token_hash" javaType="java.lang.String"/>
+    </resultMap>
+
+    <!-- 审计日志行 -->
+    <resultMap id="auditMap" type="java.util.LinkedHashMap">
+        <result column="id" property="id" javaType="java.lang.Long"/>
+        <result column="operator" property="operator" javaType="java.lang.String"/>
+        <result column="role" property="role" javaType="java.lang.String"/>
+        <result column="action" property="action" javaType="java.lang.String"/>
+        <result column="target_type" property="target_type" javaType="java.lang.String"/>
+        <result column="target_id" property="target_id" javaType="java.lang.String"/>
+        <result column="detail" property="detail" javaType="java.lang.String"/>
+        <result column="result" property="result" javaType="java.lang.String"/>
+        <result column="created_at" property="created_at" javaType="java.time.LocalDateTime"/>
+    </resultMap>
+
+    <select id="countUsers" resultType="int">
+        SELECT COUNT(*) FROM sys_user
+    </select>
+
+    <select id="selectUserByUsername" resultMap="userMap">
+        SELECT id, username, password_hash, role, enabled, created_at
+        FROM sys_user
+        WHERE username = #{username}
+        LIMIT 1
+    </select>
+
+    <select id="selectUserViewById" resultMap="userMap">
+        SELECT id, username, role, enabled, created_at
+        FROM sys_user
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectUsers" resultMap="userMap">
+        SELECT id, username, role, enabled, created_at
+        FROM sys_user
+        ORDER BY id ASC
+    </select>
+
+    <select id="countEnabledAdmins" resultType="int">
+        SELECT COUNT(*) FROM sys_user WHERE role = 'ADMIN' AND enabled = 1
+    </select>
+
+    <insert id="insertUser" parameterType="map" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO sys_user (username, password_hash, role, enabled)
+        VALUES (#{username}, #{passwordHash}, #{role}, 1)
+    </insert>
+
+    <update id="updateUserRole">
+        UPDATE sys_user SET role = #{role} WHERE id = #{id}
+    </update>
+
+    <update id="updateUserEnabled">
+        UPDATE sys_user SET enabled = #{enabled} WHERE id = #{id}
+    </update>
+
+    <update id="updateUserPassword">
+        UPDATE sys_user SET password_hash = #{passwordHash} WHERE id = #{id}
+    </update>
+
+    <insert id="insertSession">
+        INSERT INTO sys_session (token_hash, user_id, expires_at)
+        VALUES (#{tokenHash}, #{userId}, #{expiresAt})
+    </insert>
+
+    <select id="selectSessionWithUser" resultMap="sessionUserMap">
+        SELECT s.id AS session_id, s.user_id, s.token_hash, s.expires_at,
+               u.username, u.role, u.enabled
+        FROM sys_session s
+        JOIN sys_user u ON u.id = s.user_id
+        WHERE s.token_hash = #{tokenHash}
+          AND s.expires_at > NOW()
+          AND u.enabled = 1
+        LIMIT 1
+    </select>
+
+    <delete id="deleteSessionByTokenHash">
+        DELETE FROM sys_session WHERE token_hash = #{tokenHash}
+    </delete>
+
+    <delete id="deleteSessionsByUserId">
+        DELETE FROM sys_session WHERE user_id = #{userId}
+    </delete>
+
+    <delete id="deleteExpiredSessions">
+        DELETE FROM sys_session WHERE expires_at &lt;= NOW()
+    </delete>
+
+    <insert id="insertAudit">
+        INSERT INTO audit_log (operator, role, action, target_type, target_id, detail, result)
+        VALUES (#{operator}, #{role}, #{action}, #{targetType}, #{targetId}, #{detail}, #{result})
+    </insert>
+
+    <sql id="auditFilter">
+        <where>
+            <if test="operator != null and operator != ''">
+                AND operator = #{operator}
+            </if>
+            <if test="action != null and action != ''">
+                AND action = #{action}
+            </if>
+            <if test="from != null">
+                AND created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+                AND created_at &lt;= #{to}
+            </if>
+        </where>
+    </sql>
+
+    <select id="countAudit" resultType="long">
+        SELECT COUNT(*) FROM audit_log
+        <include refid="auditFilter"/>
+    </select>
+
+    <select id="selectAudit" resultMap="auditMap">
+        SELECT id, operator, role, action, target_type, target_id, detail, result, created_at
+        FROM audit_log
+        <include refid="auditFilter"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+</mapper>

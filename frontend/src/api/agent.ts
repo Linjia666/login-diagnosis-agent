@@ -12,10 +12,12 @@ export function getTask(id: number): Promise<TaskDetail> {
 }
 
 // 解锁：统一走主工程 /api/admin/unlock（经 /agent-api 代理），返回 {username, unlocked[, error]}
-// 注意不要误调 auth 的 8082 /api/admin/unlock（字段是 success/username）
-export function unlockAccount(username: string): Promise<AdminUnlockResponse> {
+// 注意不要误调 auth 的 8082 /api/admin/unlock（字段是 success/username）；reason 选填写入控制台审计 detail
+export function unlockAccount(username: string, reason?: string): Promise<AdminUnlockResponse> {
+  const query = new URLSearchParams({ username })
+  if (reason && reason.trim() !== '') query.set('reason', reason.trim())
   return requestJson<AdminUnlockResponse>(
-    `/agent-api/api/admin/unlock?username=${encodeURIComponent(username)}`,
+    `/agent-api/api/admin/unlock?${query.toString()}`,
     { method: 'POST' },
   )
 }

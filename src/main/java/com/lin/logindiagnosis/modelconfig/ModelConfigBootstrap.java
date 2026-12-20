@@ -73,7 +73,7 @@ public class ModelConfigBootstrap implements ApplicationRunner {
         param.put("baseUrl", "https://open.bigmodel.cn/api/paas/v4");
         param.put("modelName", "glm-4-flash");
         param.put("apiKeyCipher", cipher);
-        param.put("createdBy", ModelConfigService.OPERATOR);
+        param.put("createdBy", ModelConfigService.LEGACY_OPERATOR);
         transactionTemplate.executeWithoutResult(status -> {
             configMapper.insertConfig(param);
             long id = ((Number) param.get("id")).longValue();

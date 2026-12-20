@@ -1,5 +1,7 @@
 package com.lin.logindiagnosis.controller;
 
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import com.lin.logindiagnosis.memory.Service.AgentMemoryService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,7 @@ public class MemoryController {
 
     // 写一条记忆（同一个 key 重复写会自动升版本，旧行变 SUPERSEDED）
     @PostMapping
+    @RequireRole(ConsoleRole.ADMIN)
     public Map<String, Object> save(@RequestBody SaveRequest request) {
         String memoryId = memoryService.save(
                 request.getUserId(), request.getAgentId(), request.getType(),
@@ -33,6 +36,7 @@ public class MemoryController {
 
     // 查某个 key 当前生效的值
     @GetMapping
+    @RequireRole(ConsoleRole.OBSERVER)
     public List<Map<String, Object>> findActive(@RequestParam String userId,
                                                 @RequestParam String agentId,
                                                 @RequestParam String key) {
@@ -41,6 +45,7 @@ public class MemoryController {
 
     // 查某个 key 的版本历史
     @GetMapping("/history")
+    @RequireRole(ConsoleRole.OBSERVER)
     public List<Map<String, Object>> history(@RequestParam String userId,
                                              @RequestParam String agentId,
                                              @RequestParam String key) {

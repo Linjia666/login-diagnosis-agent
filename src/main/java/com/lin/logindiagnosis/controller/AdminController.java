@@ -1,5 +1,8 @@
 package com.lin.logindiagnosis.controller;
 
+import com.lin.logindiagnosis.console.AuditService;
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import com.lin.logindiagnosis.service.AuthInternalClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,13 +22,21 @@ import java.util.Map;
 public class AdminController {
 
     private final AuthInternalClient authInternalClient;
+    private final AuditService auditService;
 
     // 管理员解锁：转发 auth-service 的 /api/admin/unlock，把 auth 的 success 映射为对外字段 unlocked
     // 对外保持 username + unlocked 字段不变；失败时附带 error 错误信息，绝不假装解锁成功
+    // 权限：OPERATOR+；可选 reason 写入审计 detail（4a 选填，4b 协作强制）
     @PostMapping("/unlock")
-    public Map<String, Object> unlock(@RequestParam String username) {
+    @RequireRole(ConsoleRole.OPERATOR)
+    public Map<String, Object> unlock(@RequestParam String username,
+                                      @RequestParam(required = false) String reason) {
         // 与客户端边界一致：回显和转发都用 trim 后的用户名
         String name = username == null ? "" : username.trim();
+        String reasonText = reason == null ? null : reason.trim();
+        if (reasonText != null && reasonText.isEmpty()) {
+            reasonText = null;
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("username", name);
         try {
@@ -35,10 +46,19 @@ public class AdminController {
                 result.put("error", unlockResult.message());
             }
         } catch (AuthInternalClient.AuthClientException | RuntimeException e) {
-            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             result.put("unlocked", false);
-            result.put("error", "解锁失败：" + reason);
+            result.put("error", "解锁失败：" + detail);
         }
+        boolean unlocked = Boolean.TRUE.equals(result.get("unlocked"));
+        Map<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("username", name);
+        auditDetail.put("reason", reasonText);
+        auditDetail.put("unlocked", unlocked);
+        if (result.get("error") != null) {
+            auditDetail.put("error", result.get("error"));
+        }
+        auditService.recordCurrent("UNLOCK", "AUTH_ACCOUNT", name, auditDetail, unlocked);
         return result;
     }
 }

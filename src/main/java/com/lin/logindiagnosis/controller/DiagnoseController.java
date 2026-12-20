@@ -1,6 +1,8 @@
 package com.lin.logindiagnosis.controller;
 
 import com.lin.logindiagnosis.agent.DiagnosisAgent;
+import com.lin.logindiagnosis.console.ConsoleRole;
+import com.lin.logindiagnosis.console.RequireRole;
 import com.lin.logindiagnosis.context.RequestContext;
 import com.lin.logindiagnosis.memory.Service.DiagnosisPostProcessor;
 import com.lin.logindiagnosis.model.DiagnoseRequest;
@@ -23,6 +25,7 @@ public class DiagnoseController {
 
     // @PostMapping：只接收 POST 请求；@RequestBody：把请求里的 JSON 转成 DiagnoseRequest 对象
     @PostMapping("/api/diagnose")
+    @RequireRole(ConsoleRole.OBSERVER)
     public DiagnosisResult diagnose(@RequestBody DiagnoseRequest request) {
         // 把会话编号和问题一起交给 Agent：编号决定用哪份记忆，问题是这轮要答的内容
         DiagnosisResult result = diagnosisAgent.diagnose(request.getSessionId(), request.getQuestion());
@@ -38,6 +41,7 @@ public class DiagnoseController {
     // 流式诊断接口：模型生成一段就往浏览器推一段，用户能看到“打字机”效果
     // produces 指定返回的是 SSE（服务器推送事件）格式，这是流式文本的标准协议
     @GetMapping(value = "/api/diagnose/stream", produces = "text/event-stream;charset=UTF-8")
+    @RequireRole(ConsoleRole.OBSERVER)
     public SseEmitter diagnoseStream(@RequestParam String sessionId, @RequestParam String question) {
         // SseEmitter 是 Spring 提供的“保持连接、多次推送”的工具，120 秒超时
         SseEmitter emitter = new SseEmitter(120_000L);
