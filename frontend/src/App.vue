@@ -39,6 +39,7 @@ async function onLogout(): Promise<void> {
           <router-link to="/tasks" class="nav-link">Agent 任务看板</router-link>
           <router-link to="/qa" class="nav-link">问答诊断</router-link>
           <router-link to="/events" class="nav-link">事件流</router-link>
+          <router-link to="/metrics" class="nav-link">运行质量监控</router-link>
           <router-link to="/model-settings" class="nav-link">模型设置</router-link>
           <router-link v-if="canSeeUsers" to="/users" class="nav-link">用户管理</router-link>
           <router-link v-if="canSeeAudit" to="/audit" class="nav-link">审计日志</router-link>

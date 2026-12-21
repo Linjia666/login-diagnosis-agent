@@ -22,6 +22,11 @@ public class TaskSlaPolicy {
         this.overdueSeconds = overdueSeconds > this.nearSeconds ? overdueSeconds : this.nearSeconds + 1L;
     }
 
+    // 五期监控页复用：对外暴露当前生效的超时阈值（秒），避免前端硬编码或重复读配置
+    public long overdueSeconds() {
+        return overdueSeconds;
+    }
+
     // 计算 sla_level：<=临近秒=正常；临近秒<等待<=超时秒=临近；>超时秒=超时（严格大于，与“超过 30 分钟/超过 2 小时”口径一致）
     // waitingSeconds 为空（非等待人工）返回 null
     public String levelFor(Long waitingSeconds) {

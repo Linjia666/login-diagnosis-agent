@@ -7,6 +7,13 @@ export function formatBackendTime(value: string | null | undefined): string {
   return value.replace('T', ' ')
 }
 
+// 监控指标数字展示：最多保留 2 位小数并去掉尾随 0（只做展示格式化，不做业务计算）
+export function formatMetricNumber(v: number): string {
+  if (!Number.isFinite(v)) return '—'
+  const fixed = v.toFixed(2)
+  return fixed.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+}
+
 // token 只在页面显示掩码（前 4 后 4），完整值只保留在内存变量里
 export function maskToken(token: string | null | undefined): string {
   if (!token) return '—'

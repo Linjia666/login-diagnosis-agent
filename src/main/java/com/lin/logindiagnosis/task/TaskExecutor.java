@@ -3,6 +3,7 @@ package com.lin.logindiagnosis.task;
 import com.lin.logindiagnosis.agent.InvestigationPlanner;
 import com.lin.logindiagnosis.agent.StepJudge;
 import com.lin.logindiagnosis.agent.TaskVerifier;
+import com.lin.logindiagnosis.console.AuditService;
 import com.lin.logindiagnosis.mapper.InvestigationStepMapper;
 import com.lin.logindiagnosis.mapper.InvestigationTaskMapper;
 import com.lin.logindiagnosis.model.InvestigationPlan;
@@ -42,6 +43,8 @@ public class TaskExecutor {
     private final PolicyGuard policyGuard;
     private final ModelRuntime modelRuntime;
     private final PlaybookEvidenceGuard evidenceGuard;
+    // 五期：护栏拦截收尾时落 audit_log（GUARDRAIL_OVERRIDE）
+    private final AuditService auditService;
 
     // 模型客户端不再直接注入固定 Bean：执行/恢复/收尾时按任务绑定的 model_config_id/model_version 从 ModelRuntime 取
     // 切换/回滚只影响之后新建任务；在途或等待人工的任务始终用建单时绑定的配置
@@ -49,7 +52,7 @@ public class TaskExecutor {
     public TaskExecutor(InvestigationTaskMapper taskMapper, InvestigationStepMapper stepMapper,
                         TaskService taskService,
                         ToolRegistry toolRegistry, PolicyGuard policyGuard, ModelRuntime modelRuntime,
-                        PlaybookEvidenceGuard evidenceGuard) {
+                        PlaybookEvidenceGuard evidenceGuard, AuditService auditService) {
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
         this.taskService = taskService;
@@ -57,6 +60,7 @@ public class TaskExecutor {
         this.policyGuard = policyGuard;
         this.modelRuntime = modelRuntime;
         this.evidenceGuard = evidenceGuard;
+        this.auditService = auditService;
     }
 
     // 执行一个任务：一轮一步，每轮从库里取下一个 PENDING 步，直到取完、被裁判叫停、或撞上人工步
@@ -412,6 +416,11 @@ public class TaskExecutor {
         }
         log.warn("证据护栏拦截收尾：taskId={} playbook={} 未确认关键事实={} LLM结论={}",
                 taskId, task.get("plan_source"), missing, result.getConclusion());
+        // 五期护栏计数：拦截收尾同样落 GUARDRAIL_OVERRIDE（kind 区分），不存 LLM 结论原文全文，只存缺失事实
+        auditService.record("system", null, "GUARDRAIL_OVERRIDE", "TASK", String.valueOf(taskId),
+                AuditService.detail("kind", "CONCLUSION_BLOCK", "playbook", task.get("plan_source"),
+                        "missing_facts", missing, "llm_resolved", result.isResolved()),
+                true);
         return new VerificationResult(false,
                 "证据不足：未确认剧本关键事实（" + String.join("；", missing) + "），根因证据未覆盖。",
                 "补充核查未确认的剧本关键事实后再下结论");

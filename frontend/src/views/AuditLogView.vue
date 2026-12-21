@@ -21,6 +21,8 @@ const ACTION_OPTIONS = [
   'ASSIGN',
   'TASK_NOTE_ADD',
   'SENSITIVE_VIEW',
+  // 五期护栏触发落库审计动作（operator=system）
+  'GUARDRAIL_OVERRIDE',
   'EVENT_REPROCESS',
   'MODEL_CONFIG_CREATE',
   'MODEL_CONFIG_UPDATE',

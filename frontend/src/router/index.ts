@@ -8,6 +8,7 @@ import EventStreamView from '../views/EventStreamView.vue'
 import ConsoleLoginView from '../views/ConsoleLoginView.vue'
 import UserManagementView from '../views/UserManagementView.vue'
 import AuditLogView from '../views/AuditLogView.vue'
+import MetricsOverviewView from '../views/MetricsOverviewView.vue'
 import { setConsoleUnauthorizedHandler } from '../api/http'
 import {
   ROLE_LABELS,
@@ -29,6 +30,13 @@ const router = createRouter({
     { path: '/tasks', name: 'tasks', component: TaskBoardView, meta: { requiresAuth: true } },
     { path: '/qa', name: 'qa', component: QaDiagnoseView, meta: { requiresAuth: true } },
     { path: '/events', name: 'events', component: EventStreamView, meta: { requiresAuth: true } },
+    // 五期：运行质量监控页，OBSERVER+ 可看（最小角色显式标注）
+    {
+      path: '/metrics',
+      name: 'metrics',
+      component: MetricsOverviewView,
+      meta: { requiresAuth: true, minRole: 'OBSERVER' as ConsoleRole },
+    },
     { path: '/model-settings', name: 'model-settings', component: ModelSettingsView, meta: { requiresAuth: true } },
     {
       path: '/users',

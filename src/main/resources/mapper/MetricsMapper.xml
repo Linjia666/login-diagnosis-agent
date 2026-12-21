@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 五期运行质量监控：只读统计 SQL，全部由数据库聚合；start 为 null 表示 range=all -->
+<mapper namespace="com.lin.logindiagnosis.mapper.MetricsMapper">
+
+    <!-- 事件接入聚合：一次扫描拿到总数、建单数、应建单数、合并数、实际新建任务数 -->
+    <select id="selectEventSummary" resultType="java.util.Map">
+        SELECT
+            COUNT(*) AS total_events,
+            COALESCE(SUM(CASE WHEN le.process_status = 'TASK_CREATED' THEN 1 ELSE 0 END), 0) AS task_created_events,
+            COALESCE(SUM(CASE WHEN le.fail_reason IN ('ACCOUNT_LOCKED', 'TOKEN_EXPIRED', 'PASSWORD_EXPIRED') THEN 1 ELSE 0 END), 0) AS expected_events,
+            COALESCE(SUM(CASE WHEN le.task_id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM login_event le2 WHERE le2.task_id = le.task_id AND le2.id &lt; le.id
+            ) THEN 1 ELSE 0 END), 0) AS merged_events,
+            COUNT(DISTINCT CASE WHEN le.process_status = 'TASK_CREATED' AND le.task_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM login_event le2 WHERE le2.task_id = le.task_id AND le2.id &lt; le.id)
+                THEN le.task_id END) AS auto_created_tasks
+        FROM login_event le
+        <where>
+            <if test="start != null">
+                AND le.received_at &gt;= #{start}
+            </if>
+        </where>
+    </select>
+
+    <!-- 事件按 fail_reason 分布 -->
+    <select id="countEventsByFailReason" resultType="java.util.Map">
+        SELECT le.fail_reason AS k, COUNT(*) AS cnt
+        FROM login_event le
+        <where>
+            <if test="start != null">
+                AND le.received_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY le.fail_reason
+        ORDER BY cnt DESC, k ASC
+    </select>
+
+    <!-- 事件按 process_status 分布 -->
+    <select id="countEventsByProcessStatus" resultType="java.util.Map">
+        SELECT le.process_status AS k, COUNT(*) AS cnt
+        FROM login_event le
+        <where>
+            <if test="start != null">
+                AND le.received_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY le.process_status
+        ORDER BY cnt DESC, k ASC
+    </select>
+
+    <!-- 任务聚合：总数、完成数、失败数（BUDGET_EXCEEDED）、当前等待数、长期等待超时数（当前快照，按 SLA 超时阈值） -->
+    <select id="selectTaskSummary" resultType="java.util.Map">
+        SELECT
+            COUNT(*) AS total_tasks,
+            COALESCE(SUM(CASE WHEN t.status = 'CONCLUDED' THEN 1 ELSE 0 END), 0) AS concluded_tasks,
+            COALESCE(SUM(CASE WHEN t.status = 'BUDGET_EXCEEDED' THEN 1 ELSE 0 END), 0) AS budget_failed_tasks,
+            COALESCE(SUM(CASE WHEN t.status = 'WAITING_HUMAN' THEN 1 ELSE 0 END), 0) AS waiting_tasks,
+            COALESCE(SUM(CASE WHEN t.status = 'WAITING_HUMAN' AND t.waiting_since IS NOT NULL
+                AND TIMESTAMPDIFF(SECOND, t.waiting_since, NOW(3)) &gt; #{overdueSeconds}
+                THEN 1 ELSE 0 END), 0) AS long_waiting_overdue
+        FROM investigation_task t
+        <where>
+            <if test="start != null">
+                AND t.created_at &gt;= #{start}
+            </if>
+        </where>
+    </select>
+
+    <!-- 自动完成率（口径 A）：自动任务 = user_id='system' 且 plan_source LIKE 'PLAYBOOK:%' -->
+    <!-- 自动完成 = CONCLUDED 且不存在任何 HUMAN 步（计划/追加过人工步都不算无人工步） -->
+    <select id="selectAutoCompletion" resultType="java.util.Map">
+        SELECT
+            COUNT(*) AS auto_task_total,
+            COALESCE(SUM(CASE WHEN t.status = 'CONCLUDED' AND NOT EXISTS (
+                SELECT 1 FROM investigation_step s WHERE s.task_id = t.id AND s.tool_name = 'HUMAN'
+            ) THEN 1 ELSE 0 END), 0) AS auto_completed,
+            COALESCE(SUM(CASE WHEN t.status = 'CONCLUDED' THEN 1 ELSE 0 END), 0) AS auto_concluded_all,
+            COALESCE(SUM(CASE WHEN t.status = 'CONCLUDED' AND EXISTS (
+                SELECT 1 FROM investigation_step s WHERE s.task_id = t.id AND s.tool_name = 'HUMAN'
+            ) THEN 1 ELSE 0 END), 0) AS auto_concluded_with_human
+        FROM investigation_task t
+        WHERE t.user_id = 'system' AND t.plan_source LIKE 'PLAYBOOK:%'
+        <if test="start != null">
+            AND t.created_at &gt;= #{start}
+        </if>
+    </select>
+
+    <!-- 人工介入：waiting_since 非空（当前挂起）或存在 HUMAN 步 DONE/WAITING_HUMAN/DENIED（历史清空后仍可追溯） -->
+    <select id="selectHumanIntervention" resultType="java.util.Map">
+        SELECT
+            COUNT(*) AS total_tasks,
+            COALESCE(SUM(CASE WHEN t.waiting_since IS NOT NULL OR EXISTS (
+                SELECT 1 FROM investigation_step s
+                WHERE s.task_id = t.id AND s.tool_name = 'HUMAN'
+                  AND s.status IN ('DONE', 'WAITING_HUMAN', 'DENIED')
+            ) THEN 1 ELSE 0 END), 0) AS human_intervened
+        FROM investigation_task t
+        <where>
+            <if test="start != null">
+                AND t.created_at &gt;= #{start}
+            </if>
+        </where>
+    </select>
+
+    <!-- 任务当前状态分布 -->
+    <select id="countTasksByStatus" resultType="java.util.Map">
+        SELECT t.status AS k, COUNT(*) AS cnt
+        FROM investigation_task t
+        <where>
+            <if test="start != null">
+                AND t.created_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY t.status
+        ORDER BY cnt DESC, k ASC
+    </select>
+
+    <!-- 完成诊断时长汇总：仅 CONCLUDED；GREATEST 防止异常数据出现负值 -->
+    <select id="selectConcludedDurationSummary" resultType="java.util.Map">
+        SELECT
+            COUNT(*) AS concluded_count,
+            COALESCE(SUM(x.d), 0) AS duration_sum_seconds
+        FROM (
+            SELECT GREATEST(0, TIMESTAMPDIFF(SECOND, t.created_at, t.updated_at)) AS d
+            FROM investigation_task t
+            WHERE t.status = 'CONCLUDED'
+            <if test="start != null">
+                AND t.created_at &gt;= #{start}
+            </if>
+        ) x
+    </select>
+
+    <!-- 完成诊断时长中位数：窗口函数排序取中间位置（奇数 1 个、偶数 2 个再平均） -->
+    <select id="selectConcludedDurationMedian" resultType="java.util.Map">
+        SELECT AVG(y.d) AS median_seconds
+        FROM (
+            SELECT x.d,
+                   ROW_NUMBER() OVER (ORDER BY x.d) AS rn,
+                   COUNT(*) OVER () AS cnt
+            FROM (
+                SELECT GREATEST(0, TIMESTAMPDIFF(SECOND, t.created_at, t.updated_at)) AS d
+                FROM investigation_task t
+                WHERE t.status = 'CONCLUDED'
+                <if test="start != null">
+                    AND t.created_at &gt;= #{start}
+                </if>
+            ) x
+        ) y
+        WHERE y.rn IN (FLOOR((y.cnt + 1) / 2), CEIL((y.cnt + 1) / 2))
+    </select>
+
+    <!-- 按模型绑定分组（历史未绑定 model_config_id 为 NULL 单独成组）；仅任务数/完成数，不冒充模型调用成功率 -->
+    <select id="selectModelBindingStats" resultType="java.util.Map">
+        SELECT
+            t.model_config_id AS model_config_id,
+            t.model_version AS model_version,
+            MAX(mc.name) AS model_config_name,
+            COUNT(*) AS task_count,
+            COALESCE(SUM(CASE WHEN t.status = 'CONCLUDED' THEN 1 ELSE 0 END), 0) AS concluded_count
+        FROM investigation_task t
+        LEFT JOIN model_config mc ON mc.id = t.model_config_id
+        <where>
+            <if test="start != null">
+                AND t.created_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY t.model_config_id, t.model_version
+        ORDER BY task_count DESC, t.model_config_id ASC, t.model_version ASC
+    </select>
+
+    <!-- 工具调用汇总：失败 = status 非 OK（TIMEOUT/ERROR/UNKNOWN 都算失败） -->
+    <select id="selectToolSummary" resultType="java.util.Map">
+        SELECT
+            COUNT(*) AS tool_calls,
+            COUNT(DISTINCT CASE WHEN task_id IS NOT NULL THEN task_id END) AS tasks_with_tools,
+            COALESCE(SUM(CASE WHEN status &lt;&gt; 'OK' THEN 1 ELSE 0 END), 0) AS tool_failed,
+            COALESCE(SUM(duration_ms), 0) AS duration_sum_ms,
+            COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS duration_samples
+        FROM tool_audit
+        <where>
+            <if test="start != null">
+                AND created_at &gt;= #{start}
+            </if>
+        </where>
+    </select>
+
+    <!-- 按工具名分组：调用数 / 失败数 / 耗时汇总 -->
+    <select id="selectToolStatsByName" resultType="java.util.Map">
+        SELECT
+            tool_name AS tool_name,
+            COUNT(*) AS calls,
+            COALESCE(SUM(CASE WHEN status &lt;&gt; 'OK' THEN 1 ELSE 0 END), 0) AS failed,
+            COALESCE(SUM(duration_ms), 0) AS duration_sum_ms,
+            COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS duration_samples
+        FROM tool_audit
+        <where>
+            <if test="start != null">
+                AND created_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY tool_name
+        ORDER BY calls DESC, tool_name ASC
+    </select>
+
+    <!-- 护栏触发次数：五期起落 audit_log（action=GUARDRAIL_OVERRIDE），历史不回填 -->
+    <select id="countGuardrailOverrides" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM audit_log
+        WHERE action = 'GUARDRAIL_OVERRIDE'
+        <if test="start != null">
+            AND created_at &gt;= #{start}
+        </if>
+    </select>
+
+    <!-- 趋势：按天事件数 -->
+    <select id="trendEvents" resultType="java.util.Map">
+        SELECT DATE_FORMAT(received_at, '%Y-%m-%d') AS day, COUNT(*) AS cnt
+        FROM login_event
+        <where>
+            <if test="start != null">
+                AND received_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY DATE_FORMAT(received_at, '%Y-%m-%d')
+        ORDER BY day ASC
+    </select>
+
+    <!-- 趋势：按天建单数（investigation_task.created_at） -->
+    <select id="trendTasksCreated" resultType="java.util.Map">
+        SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS cnt
+        FROM investigation_task
+        <where>
+            <if test="start != null">
+                AND created_at &gt;= #{start}
+            </if>
+        </where>
+        GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+        ORDER BY day ASC
+    </select>
+
+    <!-- 趋势：按天完成数（status='CONCLUDED'，按 updated_at 日期——结论时间代理，口径已注明） -->
+    <select id="trendTasksConcluded" resultType="java.util.Map">
+        SELECT DATE_FORMAT(updated_at, '%Y-%m-%d') AS day, COUNT(*) AS cnt
+        FROM investigation_task
+        WHERE status = 'CONCLUDED'
+        <if test="start != null">
+            AND updated_at &gt;= #{start}
+        </if>
+        GROUP BY DATE_FORMAT(updated_at, '%Y-%m-%d')
+        ORDER BY day ASC
+    </select>
+
+</mapper>

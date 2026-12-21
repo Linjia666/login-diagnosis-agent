@@ -304,3 +304,109 @@ export interface AuditLogPage {
   size: number
   items: AuditLogItem[]
 }
+
+// ===== 五期运行质量监控（GET /api/metrics/overview）：所有数值来自后端 SQL 聚合 =====
+
+export type MetricsRange = '24h' | '7d' | 'all'
+
+// 单个指标：value 为 null 且 available=false 时前端必须显示“暂无数据”，不得显示 0%
+export interface MetricItem {
+  key: string
+  label: string
+  value: number | null
+  numerator: number | null
+  denominator: number | null
+  unit: string
+  available: boolean
+  reason: 'NO_DATA' | 'NOT_STORED' | null
+  description: string
+  source_tables: string[]
+  extra?: Record<string, unknown>
+}
+
+export interface KeyCountItem {
+  key: string
+  count: number
+  percentage: number | null
+}
+
+export interface KeyCountDistribution {
+  total: number
+  items: KeyCountItem[]
+  source_tables: string[]
+}
+
+export interface ToolDistItem {
+  tool_name: string
+  calls: number
+  failed: number
+  failure_rate: number | null
+  avg_duration_ms: number | null
+  percentage: number | null
+}
+
+export interface ToolDistribution {
+  total: number
+  items: ToolDistItem[]
+  source_tables: string[]
+}
+
+export interface ModelBindingItem {
+  label: string
+  model_config_id: number | null
+  model_version: number | null
+  model_config_name: string | null
+  task_count: number
+  concluded_count: number
+  completion_rate: number | null
+  percentage: number | null
+}
+
+export interface ModelBindingDistribution {
+  total: number
+  items: ModelBindingItem[]
+  source_tables: string[]
+  note?: string
+}
+
+export interface TrendDay {
+  date: string
+  events: number
+  tasks_created: number
+  tasks_concluded: number
+}
+
+export interface TrendBlock {
+  available: boolean
+  start_date: string
+  end_date: string
+  days: TrendDay[]
+  // 后端按分桶明细累加的合计，前端不自行求和
+  totals: {
+    events: number
+    tasks_created: number
+    tasks_concluded: number
+  }
+  source_tables: string[]
+  note?: string
+}
+
+export interface MetricsDistributions {
+  event_fail_reason: KeyCountDistribution
+  event_process_status: KeyCountDistribution
+  task_status: KeyCountDistribution
+  tool_by_name: ToolDistribution
+  model_by_binding: ModelBindingDistribution
+}
+
+export interface MetricsOverview {
+  range: MetricsRange
+  range_start: string | null
+  range_end: string
+  generated_at: string
+  sla_overdue_seconds: number
+  sla_overdue_minutes: number
+  metrics: Record<string, MetricItem>
+  distributions: MetricsDistributions
+  trends: TrendBlock
+}

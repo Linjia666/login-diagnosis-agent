@@ -1,5 +1,6 @@
 package com.lin.logindiagnosis.task;
 
+import com.lin.logindiagnosis.console.AuditService;
 import com.lin.logindiagnosis.model.StepJudgment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +20,13 @@ import java.util.Objects;
 public class PlaybookEvidenceGuard {
 
     private static final Logger log = LoggerFactory.getLogger(PlaybookEvidenceGuard.class);
+
+    // 五期：护栏触发落 audit_log（GUARDRAIL_OVERRIDE），供运行质量监控页真实计数
+    private final AuditService auditService;
+
+    public PlaybookEvidenceGuard(AuditService auditService) {
+        this.auditService = auditService;
+    }
 
     // 常见否定表述：出现任一即视为与“已确认事实”矛盾
     private static final List<String> NEGATION_CUES = List.of(
@@ -74,6 +82,12 @@ public class PlaybookEvidenceGuard {
         String canonical = fact.canonicalFinding();
         log.warn("证据护栏覆盖 finding：taskId={} stepSeq={} playbook={} 关键事实={} LLM原finding={} 标准finding={}",
                 taskId, stepSeq, playbookId, fact.keyFact(), finding, canonical);
+        // 五期护栏计数：只记确实发生覆盖的事件，operator=system（非控制台人工操作），detail 限制长度
+        auditService.record("system", null, "GUARDRAIL_OVERRIDE", "TASK", String.valueOf(taskId),
+                AuditService.detail("kind", "STEP_FINDING_OVERRIDE", "playbook", playbookId,
+                        "step_seq", stepSeq, "key_fact", fact.keyFact(),
+                        "llm_finding", truncate(finding, 300), "canonical_finding", truncate(canonical, 300)),
+                true);
         judgment.setFinding(canonical);
         // 裁判若因误读该关键事实而想提前收尾，恢复为按计划继续（不让错误前提驱动 FINISH）
         if ("FINISH".equals(judgment.getDecision())) {
@@ -183,6 +197,14 @@ public class PlaybookEvidenceGuard {
             );
             default -> List.of();
         };
+    }
+
+    // 审计 detail 摘要用截断：避免超长 finding 撑爆详情
+    private String truncate(String text, int maxLength) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() > maxLength ? text.substring(0, maxLength) + "…" : text;
     }
 
     private boolean containsAny(String text, List<String> cues) {
