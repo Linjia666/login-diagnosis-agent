@@ -6,6 +6,8 @@
 ![Vue](https://img.shields.io/badge/Vue-3-42b883?style=flat-square)
 ![MySQL](https://img.shields.io/badge/MySQL-8%2B-4479A1?style=flat-square)
 
+全栈容器化一键启动：`cp .env.example .env` 填 4 个必填项后 `docker compose up -d`（首次会自动构建镜像），浏览器打开 `http://localhost:5173`（详见第六节）；也支持本地开发方式启动（第六节第 5 小节）。
+
 面向 IT 运维的**登录故障排查与诊断系统**：业务登录系统（`auth-service`）产生真实登录记录与失败事件，主工程 Agent 通过事件驱动自动建单、按剧本逐步取证，在需要人工操作时挂起等待，处理完解锁恢复后复查验收并收尾；全过程落库形成可回放的证据链。另保留一句话问答/诊断通道、混合检索手册问答、模型热切换治理、控制台 RBAC 与审计、工单协作与运行质量监控。
 
 > 所有监控指标由后端真实数据 SQL 聚合，前端不估算；分母为 0 或无数据时显示“暂无数据”，不显示假 0%。
@@ -75,6 +77,8 @@ flowchart LR
 - 控制台登录测试台的 `/api/console/auth/*` 由主工程 `ConsoleAuthProxyController` 用 HTTP 转发到 `auth-service`（业务 token 放在 `X-LoginLab-Token` 请求头，不暴露给 auth-service 之外）。
 - **问答/诊断线**的 `DiagnosisAgent` 才通过 `McpToolProvider` 以 stdio 拉起 MCP Server，调用 `queryAccount` / `queryLoginRecords`；MCP Server 再以 `X-Internal-Key` 调 `auth-service` 的 `/internal/*`。
 - `auth-service` 不写 `login_agent`，只通过 `login_event_outbox` 异步投递登录事件。
+
+> 部署形态：浏览器里的前端 → `frontend` 容器（Nginx）；`auth-service` → `auth` 容器；主工程 Agent 及其以 stdio 拉起的 MCP Server → `app` 容器（镜像内置 MCP Server jar）；MySQL 两库 → `mysql` 容器。一键启动见第六节、编排细节见第七节。
 
 ---
 
@@ -224,45 +228,26 @@ sequenceDiagram
 
 ---
 
-## 六、快速启动（本地）
+## 六、快速启动（Docker，推荐）
 
-### 1. 前置条件
+只需三步：填一份 `.env` → `docker compose up -d` → 打开 `http://localhost:5173` 用 `admin` 登录。
 
-- JDK 17
-- Maven 3.9+
-- MySQL 8+（本地已启动；本项目在 MySQL 9.0 上完成自测）
-- Node.js 18+ 与 npm（Vite 6 要求）
-- 可选：Docker / Docker Compose（仅用于容器路径，局限见第七节）
+### 1. 生成 `.env` 并填 4 个必填项
 
-### 2. 建库
-
-只需创建两个空库，表结构由各自的 `schema.sql` 在服务启动时自动创建（`spring.sql.init.mode=always`）：
-
-```sql
-CREATE DATABASE IF NOT EXISTS login_agent DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE DATABASE IF NOT EXISTS auth_demo  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```bash
+cp .env.example .env
 ```
 
-> 默认本地数据库连接：`localhost:3306`，用户 `root`、密码 `root`（分别写在 `src/main/resources/application.properties` 与 `auth-service/src/main/resources/application.yml`）。这是本地开发默认值，**生产环境必须改掉并改用环境变量或外部配置注入**。
+编辑 `.env`（模板内有逐项注释）：
 
-### 3. 环境变量
+| 变量 | 填什么 |
+|---|---|
+| `MYSQL_ROOT_PASSWORD` | MySQL root 密码（同一个变量同时喂给 mysql / app / auth 三处，改一次三处一致生效） |
+| `BIGMODEL_API_KEY` | 你的智谱开放平台 API Key |
+| `CONSOLE_ADMIN_PASSWORD` | 控制台首个管理员 `admin` 的登录密码（仅首次种子使用） |
+| `MODEL_CONFIG_MASTER_KEY` | Base64 编码的 32 字节主密钥，用下方命令生成 |
 
-在启动服务的终端中设置（Spring Boot 应用**不会自动加载** `.env` 文件；但 `docker compose` 会自动读取同目录 `.env` 做变量替换，注意不要把真实密钥留在这个文件里。`.env` 已被 `.gitignore` 忽略，不要提交）。
-
-| 变量 | 必填 | 说明 |
-|---|---|---|
-| `BIGMODEL_API_KEY` | 是 | 智谱开放平台 API Key；用于对话/向量模型，以及首次启动时生成默认模型配置种子 |
-| `MODEL_CONFIG_MASTER_KEY` | 是 | 模型配置 API Key 加密主密钥，**Base64 编码的 32 字节**；缺失或格式错误主工程拒绝启动 |
-| `CONSOLE_ADMIN_PASSWORD` | 仅首次种子需要 | 控制台管理员初始密码；仅在 `sys_user` 为空、需要创建首个 ADMIN 时使用，此时缺失/空白拒绝启动（无默认弱口令）；已有用户时跳过种子、不再读取该变量 |
-| `CONSOLE_ADMIN_USERNAME` | 否 | 初始管理员用户名，缺省 `admin`（仅首次种子生效） |
-| `QQ_EMAIL_USERNAME` | 否 | 邮件通知用 QQ 邮箱 SMTP 授权码（代码读取该变量作为 `spring.mail.password`；变量名为历史命名，值不是邮箱地址）。仅邮件通知需要；未配置时通知失败不影响主流程 |
-| `AUTH_BASE_URL` | 否 | 主工程访问 auth-service 的地址，默认 `http://localhost:8082`；`AuthInternalClient`、`ConsoleAuthProxyController` 以及传给 MCP Server 的 `AUTH_BASE_URL` 均使用该值 |
-| `EVENTS_INTERNAL_KEY` | 否 | 内部接口密钥（事件接收 `X-Internal-Key`、`AuthInternalClient` 调 `/internal/*`、传给 MCP Server 的 `INTERNAL_API_KEY`），默认 `dev-internal-key`；需与 auth-service 的 `internal.api-key` 保持一致，生产必须覆盖 |
-| `TASK_SLA_NEAR_SECONDS` | 否 | SLA 临近阈值（秒），默认 `1800` |
-| `TASK_SLA_OVERDUE_SECONDS` | 否 | SLA 超时阈值（秒），默认 `7200` |
-| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | 否 | Langfuse 观测（可选，默认不启用） |
-
-生成主密钥（Base64 32 字节）：
+生成主密钥（任选其一，把输出整串粘到 `.env`）：
 
 ```bash
 # Git Bash / Linux / macOS
@@ -271,21 +256,82 @@ openssl rand -base64 32
 
 ```powershell
 # Windows PowerShell
-$bytes = New-Object byte[] 32
-[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-[Convert]::ToBase64String($bytes)
+$b = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+[Convert]::ToBase64String($b)
 ```
 
-设置示例（自行替换为真实值，不要把值写进脚本/文档）：
+> `.env` 已被 `.gitignore` 忽略，不要提交；`.env.example` 只有占位符。其余可选变量（`EVENTS_INTERNAL_KEY`、`QQ_EMAIL_USERNAME`、SLA 阈值、Langfuse）见 `.env.example` 注释，不填有默认值。
+>
+> 缺必填变量不会静默用弱口令：`MYSQL_ROOT_PASSWORD` / `BIGMODEL_API_KEY` 缺失时 `docker compose` 命令直接报错并提示缺哪个变量；`MODEL_CONFIG_MASTER_KEY` 缺失/非法、或首次种子时缺少 `CONSOLE_ADMIN_PASSWORD`，主工程会拒绝启动并在 `docker compose logs app` 打出中文报错明确说明缺什么（如 `未配置环境变量 MODEL_CONFIG_MASTER_KEY（需 Base64 编码的 32 字节主密钥），拒绝启动与保存模型配置`、`控制台管理员种子创建失败：环境变量 CONSOLE_ADMIN_PASSWORD 未配置，拒绝使用默认弱口令启动`）。
+
+### 2. 启动全栈
+
+```bash
+docker compose up -d
+```
+
+首次会自动构建 3 个业务镜像（主工程 + MCP Server、auth-service、前端；mysql 直接拉官方 `mysql:8` 镜像），约需数分钟；之后再构建会复用 Maven / npm 依赖缓存层（强制重建可加 `--build`）。启动完成后确认全部服务为 `healthy`：
+
+```bash
+docker compose ps
+```
+
+| 服务 | 容器名 | 端口 | 说明 |
+|---|---|---|---|
+| `frontend` | `login-agent-frontend` | `5173:80` | Nginx 托管前端，`/agent-api/` 反代到 `app:8081` |
+| `app` | `login-agent-app` | `8081:8081` | 主工程 Agent，镜像内置 MCP Server jar（`MCP_SERVER_JAR=/app/mcp/login-mcp-server-1.0.0.jar`） |
+| `auth` | `login-agent-auth` | `127.0.0.1:8082:8082` | 登录系统服务；调试口可选，主工程走内部网络 `http://auth:8082` |
+| `mysql` | `login-agent-mysql` | `127.0.0.1:3307:3306` | 首次初始化空卷时由 `docker/mysql/init/01-databases.sql` 创建 `login_agent` 与 `auth_demo` 两库，表由应用 `schema.sql` 启动时自动建 |
+
+> 国内网络拉基础镜像慢时，可先按 `docker.m.daocloud.io/library/<镜像>` 前缀拉取再 `docker tag` 回标准名（如 `docker pull docker.m.daocloud.io/library/node:20-alpine && docker tag docker.m.daocloud.io/library/node:20-alpine node:20-alpine`），Dockerfile 内保持标准镜像名。npm 依赖慢时可给前端构建传 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。
+
+### 3. 打开控制台
+
+1. 浏览器打开 `http://localhost:5173/login`。
+2. 使用 `CONSOLE_ADMIN_USERNAME`（默认 `admin`）与 `.env` 里的 `CONSOLE_ADMIN_PASSWORD` 登录。
+3. `sys_user` 为空时首次启动自动创建该管理员；之后启动检测到已有用户即跳过种子，修改环境变量不会覆盖已有用户。
+
+### 4. 造一个“锁定 → 自动建单”
+
+1. 进入“登录测试台”，注册一个业务账号（例如 `demo_user` + 自定义密码）。
+2. 用**错误密码**连续登录 3 次：前 2 次 `PASSWORD_WRONG`，第 3 次锁定并记录 `ACCOUNT_LOCKED`。
+3. 最多等待约 15 秒（auth 每 5 秒投递 outbox 事件 → 主工程建单执行）：进入“Agent 任务看板”，`demo_user` 出现 `PLAYBOOK:ACCOUNT_LOCKED` 自动任务，状态先“排查中”，随后“等待人工（WAITING_HUMAN）”。
+4. 打开任务详情：步骤 #1~#3 已打勾、#4 为 `HUMAN / WAITING_HUMAN`；点击“解锁并继续”，系统解锁账号并复查验收，任务最终“已收尾（CONCLUDED）”。
+5. “事件流”可看到同一账号 3 条事件（2 条忽略 + 1 条已建单）；“模型设置”有首启种子配置；“运行质量监控”有真实统计。
+
+> 更完整的 5 分钟讲解脚本、每步预期画面与话术见 [`docs/启动与演示手册.md`](docs/启动与演示手册.md)。
+>
+> 常用运维：`docker compose logs -f app`；`docker compose restart`（数据保留）；`docker compose down`（停止但保留 `mysql-data` 卷）；`docker compose down -v`（清空数据库重来）。
+>
+> **修改 `.env` 中 `MYSQL_ROOT_PASSWORD` 的注意点**：该密码只在 `mysql-data` 卷首次初始化时写入 MySQL。已有卷后再改 `.env`，MySQL 仍是旧密码而 app/auth 用新密码会连不上，需要 `docker compose down -v` 重建卷（会清空数据）或在 MySQL 内手工 `ALTER USER`。
+>
+> **从旧版 compose（只有 mysql + app）升级或复用已有 `mysql-data` 卷**：初始化脚本 `docker/mysql/init/01-databases.sql` 只在空卷首次启动时执行，旧卷里没有 `auth_demo` 库，`auth` 会因 `Unknown database 'auth_demo'` 启动失败。请先执行 `docker compose down -v` 清掉旧卷再 `docker compose up -d`（旧演示数据会丢失）。
+
+### 5. 本地开发启动（次选，不用 Docker）
+
+需要本机 JDK 17 + Maven 3.9+ + MySQL 8+ + Node.js 18+。
+
+#### (1) 建库
+
+只需创建两个空库，表结构由各自的 `schema.sql` 启动时自动创建（`spring.sql.init.mode=always`）：
+
+```sql
+CREATE DATABASE IF NOT EXISTS login_agent DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS auth_demo  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+> 默认本地数据库连接：`localhost:3306`，用户 `root`、密码 `root`（分别写在 `src/main/resources/application.properties` 与 `auth-service/src/main/resources/application.yml`）。这是本地开发默认值，**生产环境必须改掉并改用环境变量或外部配置注入**。
+
+#### (2) 环境变量（本地终端 export）
+
+Spring Boot 应用**不会自动加载** `.env` 文件，需在启动终端里 `export`（`docker compose` 才会自动读 `.env`）。与 `.env.example` 同名的变量：`BIGMODEL_API_KEY`、`MODEL_CONFIG_MASTER_KEY`、`CONSOLE_ADMIN_PASSWORD`、`CONSOLE_ADMIN_USERNAME`、`QQ_EMAIL_USERNAME`、`EVENTS_INTERNAL_KEY`、`TASK_SLA_NEAR_SECONDS`、`TASK_SLA_OVERDUE_SECONDS`、`LANGFUSE_*`；本地另可用 `AUTH_BASE_URL`（默认 `http://localhost:8082`）与 `MCP_SERVER_JAR`（覆盖 MCP jar 路径）。最简示例：
 
 ```bash
 # Git Bash
 export BIGMODEL_API_KEY="<你的智谱 API Key>"
 export MODEL_CONFIG_MASTER_KEY="<openssl rand -base64 32 的输出>"
 export CONSOLE_ADMIN_PASSWORD="<你设定的控制台管理员密码>"
-# 可选
-# export CONSOLE_ADMIN_USERNAME="admin"
-# export QQ_EMAIL_USERNAME="<QQ 邮箱 SMTP 授权码>"
 ```
 
 ```powershell
@@ -295,9 +341,9 @@ $env:MODEL_CONFIG_MASTER_KEY = "<Base64 32 字节>"
 $env:CONSOLE_ADMIN_PASSWORD = "<你设定的控制台管理员密码>"
 ```
 
-> 邮件发件地址配置在 `src/main/resources/application.yml` 的 `spring.mail.username`（当前为个人 QQ 邮箱地址），复用到其他环境时请改为你自己的发件地址。
+> 本地开发补充：`auth-service` 读 `agent.event-url`（环境变量 `AGENT_EVENT_URL`，默认 `http://localhost:8081/api/events/login-failed`）与 `internal.api-key`（环境变量 `INTERNAL_API_KEY`，默认 `dev-internal-key`，须与主工程 `EVENTS_INTERNAL_KEY` 同值）。`QQ_EMAIL_USERNAME` 是 QQ 邮箱 SMTP 授权码（不是邮箱地址），留空不启用邮件。邮件发件地址配置在 `src/main/resources/application.yml` 的 `spring.mail.username`，复用到其他环境时请改为自己的发件地址。
 
-### 4. 启动顺序（开 3 个终端；先打包 MCP Server）
+#### (3) 启动顺序（开 3 个终端；先打包 MCP Server）
 
 ```bash
 # 终端 0：打包 MCP Server（只需一次；产物 mcp-server/target/login-mcp-server-1.0.0.jar）
@@ -322,15 +368,13 @@ npm install      # 首次克隆执行
 npm run dev
 ```
 
-> Maven 依赖已在本地缓存时可给 `mvn` 加 `-o` 离线执行。`mvn -f mcp-server/pom.xml ...` 产物位于 `mcp-server/target/login-mcp-server-1.0.0.jar`；主工程启动时会创建 MCP 客户端并拉起 `mcp.server.jar`，jar 缺失或路径不对会导致 Spring 上下文初始化失败（`mcpClient` 初始化超时，主工程无法启动）。
->
-> `McpConfig` 的默认值是作者本机的绝对路径，**在其他机器/目录克隆后必须用启动参数覆盖**（无需改代码；把 `<仓库绝对路径>` 换成实际路径，Windows 用正斜杠 `C:/...`，不要在 Git Bash 里用 `$(pwd)`——它生成的 `/c/...` 路径 JVM 无法访问）：
+> Maven 依赖已在本地缓存时可给 `mvn` 加 `-o` 离线执行。`McpConfig` 的 `mcp.server.jar` 默认值是作者本机绝对路径，**在其他机器/目录克隆后必须覆盖**（无需改代码；把 `<仓库绝对路径>` 换成实际路径，Windows 用正斜杠 `C:/...`，不要在 Git Bash 里用 `$(pwd)`——它生成的 `/c/...` 路径 JVM 无法访问）：
 >
 > ```bash
 > mvn spring-boot:run -Dspring-boot.run.arguments="--mcp.server.jar=<仓库绝对路径>/mcp-server/target/login-mcp-server-1.0.0.jar"
 > ```
 >
-> 本机仓库路径与默认值一致时可直接 `mvn spring-boot:run`。
+> 也可设环境变量 `MCP_SERVER_JAR`。MCP jar 缺失或路径不对会导致 `mcpClient` 初始化失败、主工程无法启动。
 
 检查健康状态：
 
@@ -339,38 +383,29 @@ curl http://localhost:8081/api/health          # 期望：OK
 curl -o /dev/null -w "%{http_code}\n" http://localhost:8082/api/auth/me   # 期望：401（无 token）
 ```
 
-### 5. 首次登录控制台
-
-1. 浏览器打开 `http://localhost:5173/login`。
-2. 使用 `CONSOLE_ADMIN_USERNAME`（默认 `admin`）与 `CONSOLE_ADMIN_PASSWORD` 登录。
-3. `sys_user` 为空时首次启动会自动创建该管理员；之后启动检测到已有用户则跳过种子，修改环境变量不会覆盖已有用户。
-
-### 6. 演示：造一个“锁定 → 自动建单”
-
-1. 进入“登录测试台”，注册一个业务账号（例如 `demo_user` + 自定义密码）。
-2. 用**错误密码**连续登录 3 次：前 2 次登录记录为 `PASSWORD_WRONG`，第 3 次锁定并记录 `ACCOUNT_LOCKED`。
-3. 最多等待约 15 秒（outbox 5 秒投递 + 剧本执行），进入“Agent 任务看板”：`demo_user` 会出现一条 `PLAYBOOK:ACCOUNT_LOCKED` 自动任务，状态先为“排查中”，随后进入“等待人工（WAITING_HUMAN）”。
-4. 打开任务详情可看到步骤 #1~#3 已打勾、#4 为 `HUMAN / WAITING_HUMAN`；点击“解锁并继续”，系统解锁账号并触发复查验收，任务最终变为“已收尾（CONCLUDED）”。
-5. 在“事件流”可看到同一账号的 3 条事件：2 条 `PASSWORD_WRONG`（已忽略）+ 1 条 `ACCOUNT_LOCKED`（已建单，关联任务）；在“运行质量监控”可看到事件数、建单率、完成率、人工介入率等真实变化。
-
-> 更完整的 5 分钟讲解脚本、每步预期画面与话术见 [`docs/启动与演示手册.md`](docs/启动与演示手册.md)。
+首次登录与“锁定 → 自动建单”演示步骤同 Docker 路径（浏览器打开 `http://localhost:5173/login`），不重复。
 
 ---
 
-## 七、Docker Compose 路径与局限
+## 七、全栈容器化说明
 
-`docker-compose.yml` 仅包含两个服务：
-- `mysql`：`mysql:8`，映射宿主 `3307:3306`，数据卷 `mysql-data`；
-- `app`：由根目录 `Dockerfile` 构建的主工程，映射 `8081:8081`，依赖 MySQL 健康检查。
+- **服务编排**：`docker-compose.yml` 定义 `mysql` → `auth` → `app` → `frontend` 四个服务，依赖通过 `depends_on` + `condition: service_healthy` 串联（mysql healthy → auth healthy → app healthy → frontend），全部 `restart: unless-stopped`。
+- **镜像构建**（三个自建服务各一个多阶段 Dockerfile；`mysql` 直接使用官方镜像）：
+  - `Dockerfile`（主工程）：阶段 1 `maven:3.9-eclipse-temurin-17` 打主工程 jar；阶段 2 打 `mcp-server` fat jar；阶段 3 `eclipse-temurin:17-jre` 只带两个 jar，`MCP_SERVER_JAR=/app/mcp/login-mcp-server-1.0.0.jar` 覆盖 `McpConfig` 的默认绝对路径；
+  - `auth-service/Dockerfile`：Maven 打包 → JRE 运行；
+  - `frontend/Dockerfile`：`node:20-alpine` 执行 `npm ci && npm run build` → `nginx:1.27-alpine` 托管 `dist`；`frontend/nginx.conf` 把 `/agent-api/` 反代到 `app:8081`（等价 Vite 代理去前缀，SSE 关闭 `proxy_buffering`，`try_files` 支持 history 路由；`resolver 127.0.0.11` + 变量上游，`app` 重建换 IP 后无需重启 Nginx）；
+  - 构建缓存：Maven 先 `COPY pom.xml` + `dependency:go-offline` 再拷源码；前端先 `COPY package.json package-lock.json` + `npm ci` 再拷源码；根 `.dockerignore` 排除 `target`、`frontend`、`auth-service`、`docker`、`docs`、`.git`、`.workbuddy`、`.env` 等，`auth-service/` 与 `frontend/` 各自的 `.dockerignore` 排除 `target`、`node_modules`、`.git` 等。
+- **健康检查**：`mysql` 用 `mysqladmin ping -h 127.0.0.1`；`auth` 用 `/api/auth/me` 返回 200/401 判定 HTTP 就绪（项目无 actuator）；`app` 用 `/api/health` 返回 `OK`；`frontend` 用 `wget` 探活 `/`。
+- **配置注入**：主工程与 auth 两个应用的数据库地址/密码、内部密钥、auth 地址、MCP 路径、模型/主密钥/管理员密码全部由环境变量注入（auth 端口也由 `SERVER_PORT=8082` 显式注入）；容器内 `AUTH_BASE_URL=http://auth:8082`、auth 的 `AGENT_EVENT_URL=http://app:8081/api/events/login-failed` 均走 compose 服务名而非 `localhost`；`MYSQL_ROOT_PASSWORD` 一个 `.env` 变量同时喂给 mysql / app / auth。
+- **镜像体积**（本机实测 `docker images`）：
 
-**当前不是一键全套，按现状不能直接启动**：
-- 镜像只打包主工程 `src/`，**不包含 MCP Server jar**；而主工程上下文初始化时就会创建 `mcpClient` 并拉起 `mcp.server.jar`（默认值为作者本机绝对路径），容器内不存在该 jar，会导致 `mcpClient` 初始化失败、应用启动失败。如需容器化，必须自行扩展 Dockerfile 把 MCP jar 打入镜像（或挂载进容器）并通过启动参数覆盖 `--mcp.server.jar`；
-- **不包含 `auth-service`**（8082）与**前端**（5173）容器；任务线工具与登录测试台代理均需访问 auth-service；
-- 应用容器内 `AUTH_BASE_URL` 默认指向 `http://localhost:8082`（容器内 localhost 是容器自身），跨容器访问 auth-service 需改为容器可达地址；该变量同时供 `AuthInternalClient`、`ConsoleAuthProxyController` 及 MCP Server 使用；
-- `docker compose` 会透传 `BIGMODEL_API_KEY`、`MODEL_CONFIG_MASTER_KEY`、`CONSOLE_ADMIN_PASSWORD`、`CONSOLE_ADMIN_USERNAME`、`QQ_EMAIL_USERNAME`、`EVENTS_INTERNAL_KEY`、`AUTH_BASE_URL` 与 Langfuse 变量（不写真实值），其中 `QQ_EMAIL_USERNAME` 对应应用实际读取的 `spring.mail.password`（已修正原先无效的 `QQ_MAIL_AUTH_CODE` 透传）；
-- compose 中 MySQL 的 root 密码由 `MYSQL_ROOT_PASSWORD` 控制（缺省 `root123456`），容器内应用使用同一变量作为数据源密码。`docker compose` 会自动读取仓库根目录 `.env` 进行变量替换（应用代码本身不读 `.env`），演示前注意清理其中真实密钥。
+| 镜像 | 体积（`docker images` 实测） |
+|---|---|
+| `login-diagnosis-agent-app:latest`（主工程 + MCP Server jar） | 522 MB |
+| `login-diagnosis-agent-auth:latest` | 482 MB |
+| `login-diagnosis-agent-frontend:latest` | 75.7 MB |
 
-本仓库已用占位环境变量执行 `docker compose config -q` 校验语法通过；**未实际构建镜像与运行容器**。
+首次全量构建（本机，含容器内 Maven / npm 依赖下载）约 376 秒；代码未改动时再次 `docker compose build` 约 4 秒（全部命中构建缓存层）。
 
 ---
 
@@ -485,6 +520,7 @@ curl -o /dev/null -w "%{http_code}\n" http://localhost:8082/api/auth/me   # 期�
 ```text
 login-diagnosis-agent/
 ├── auth-service/                 # 登录系统服务（8082，库 auth_demo）
+│   ├── Dockerfile                # auth-service 多阶段构建（Maven → JRE）
 │   ├── pom.xml
 │   └── src/main/
 │       ├── java/com/lin/authservice/
@@ -517,7 +553,9 @@ login-diagnosis-agent/
 │       ├── application.properties / application.yml
 │       ├── schema.sql            # login_agent 全部表
 │       └── mapper/*.xml          # 全部 SQL（含 MetricsMapper.xml）
-├── frontend/                     # Vue 3 + Vite 控制台（5173）
+├── frontend/                     # Vue 3 + Vite 控制台（5173；容器内由 Nginx 托管并反代 /agent-api）
+│   ├── Dockerfile                # Node 构建 → Nginx 运行
+│   ├── nginx.conf                # 静态资源 + /agent-api 反代 + history 路由回退
 │   └── src/
 │       ├── views/                # 登录、测试台、任务看板、问答、事件流、监控、模型设置、用户、审计
 │       ├── components/           # 任务详情、事件抽屉、指标卡、分布条、趋势图、脱敏文本等
@@ -531,8 +569,11 @@ login-diagnosis-agent/
 │   ├── 路线图三期收口记录.md     # 三期历史收口记录（历史材料，部分口径以当前代码/README 为准）
 │   ├── images/                   # README 截图
 │   └── agents/                   # 仓库协作约定文档
-├── docker-compose.yml            # 仅 MySQL + 主工程 app（见第七节局限）
-├── Dockerfile                    # 主工程多阶段构建
+├── docker/                       # MySQL 首次初始化脚本（同时建 login_agent 与 auth_demo 两库）
+├── .env.example                  # 全栈环境变量模板（cp 成 .env 后填 4 个必填项；真实 .env 不入库）
+├── docker-compose.yml            # 全栈编排：mysql / auth / app / frontend（见第六、七节）
+├── Dockerfile                    # 主工程 + MCP Server 多阶段构建（运行镜像内置两个 jar）
+├── .dockerignore                 # 主工程构建上下文排除项
 ├── pom.xml / mvnw / mvnw.cmd
 └── README.md
 ```
@@ -592,9 +633,9 @@ login-diagnosis-agent/
 - **SSE 非逐 token 推送**：`/api/diagnose/stream` 为整段生成后脱敏一次发送，实时性有限。
 - **通知邮件局限**：`spring.mail.username` 为硬编码个人邮箱；`QQ_EMAIL_USERNAME` 实际存授权码（命名易误解）；仅在结论包含“锁定”且长期记忆有 `notify_email` 时尝试发送，发送失败只记日志。
 - **任务线与 MCP 分工**：任务执行使用本地 Harness 工具 Handler（经 `AuthInternalClient` 调 auth），不经过 MCP；只有问答/诊断线 `DiagnosisAgent` 通过 MCP Server 查证。
-- **Docker 路径按现状无法直接启动**：镜像无 MCP Server jar（主工程启动即拉起 MCP 客户端）、无 auth-service、无前端；未执行镜像构建/容器运行，只校验了 `docker compose config`。容器化需先扩展 Dockerfile 打入/挂载 MCP jar 并传 `--mcp.server.jar`，并补 auth-service 可达地址与前端。
-- **auth-service 管理接口无鉴权**：`/api/admin/*` 为本地演示设计；生产需加鉴权。内部接口密钥默认 `dev-internal-key`，生产必须覆盖 `EVENTS_INTERNAL_KEY` / auth 的 `internal.api-key` / `INTERNAL_API_KEY`。
-- **数据库默认口令**：`application.properties` 与 auth `application.yml` 含本地默认 `root/root`，生产必须替换为环境变量或外部配置。
+- **容器化后仍保留的挂账**：`auth-service` 的 `/api/admin/*` 在容器内同样无鉴权，只应部署在可信网络；`mysql` 的 `3307` 与 `auth` 的 `8082` 调试口仅绑定 `127.0.0.1`，生产不要暴露；未在容器内验证邮件发送与 Langfuse 上报（测试未配置这两项）；镜像中仍以 `root` 账号连库（与源码默认口径一致，最小权限账号未做）。
+- **auth-service 管理接口无鉴权**：`/api/admin/*` 为本地演示设计；生产需加鉴权。内部接口密钥默认 `dev-internal-key`，生产必须覆盖 `EVENTS_INTERNAL_KEY`（同时注入 auth 的 `INTERNAL_API_KEY`，两处必须同值）。
+- **源码内本地默认口令**：`application.properties` 与 auth `application.yml` 仍保留本地开发默认 `root/root`；容器路径已由 `.env` 的 `MYSQL_ROOT_PASSWORD` 一个变量统一覆盖三处，生产/非默认环境必须用环境变量注入。
 - **索引与性能**：监控聚合、事件去重等查询未新增索引，全量大数据量下性能未压测。
 - **测试覆盖**：仓库仅保留 Spring Boot 上下文加载测试；旧 `FakeDataStore` 时期的评测数据（如“10 条评测 10/10”）不代表当前真实数据链路质量，已不作为能力宣传。
 
@@ -602,9 +643,9 @@ login-diagnosis-agent/
 
 ## 十三、安全提醒
 
-- 真实 API Key、生产数据库口令、控制台密码一律不入库、不截图、不写进文档；本 README 与演示手册只出现占位符。代码内保留的本地开发默认值（如 `application.properties` 的本地 MySQL `root/root`、默认内部密钥 `dev-internal-key`、compose 的 `MYSQL_ROOT_PASSWORD` 缺省 `root123456`）仅用于本机演示，**部署前必须全部替换**。
+- 真实 API Key、生产数据库口令、控制台密码一律不入库、不截图、不写进文档；本 README 与演示手册只出现占位符。代码内保留的本地开发默认值（如 `application.properties` 的本地 MySQL `root/root`、默认内部密钥 `dev-internal-key`）仅用于本机演示；容器路径全部由 `.env` 注入（`MYSQL_ROOT_PASSWORD` 一个变量同时喂给 mysql / app / auth），**部署前必须全部替换 `.env.example` 里的占位符**。
 - 首次启动务必设置强 `CONSOLE_ADMIN_PASSWORD`，`MODEL_CONFIG_MASTER_KEY` 妥善保管（丢失后已有密文 Key 无法解密，需要重新录入）。
-- 仓库根目录若有 `.env`，`docker compose` 会自动读取并替换变量；不要在其中长期保留真实密钥，也不要把 `.env` 纳入版本控制。
+- `docker compose` 会自动读取仓库根目录 `.env` 做变量替换；`.env` 已被 `.gitignore` 忽略，不要提交，也不要入库；`.env.example` 只放占位符、示例默认值与生成命令，不进真实密钥（`EVENTS_INTERNAL_KEY` 的 `dev-internal-key` 仅为本地示例默认值，生产必须替换）。
 - 前端控制台默认只在本机 `localhost` 开发使用；对外部署时应将前端代理到主工程并置于可信网络/反向代理之后。
 - 截图与演示前请确认画面不含密码、token、明文 Key、真实敏感账号数据。
 

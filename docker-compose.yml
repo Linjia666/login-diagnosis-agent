@@ -1,54 +1,121 @@
+# 全栈一键编排：mysql → auth → app → frontend
+# 使用前：cp .env.example .env 并填好 4 个必填项，然后 docker compose up -d（首次会自动构建镜像）
+# 服务间通过 compose 默认网络的服务名互访：mysql / auth / app
+
 services:
   mysql:
     image: mysql:8
     container_name: login-agent-mysql
     environment:
-
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123456}
-      MYSQL_DATABASE: login_agent
+      # 同一份 .env 变量喂给 mysql / app / auth 三处，改一次三处一致
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}
       TZ: Asia/Shanghai
     ports:
-      - "3307:3306"
+      # 仅本机调试用（可选，可整行删掉）；容器间访问走 mysql:3306
+      - "127.0.0.1:3307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+      # 首次初始化空卷时执行：同时创建 login_agent 与 auth_demo 两库（schema.sql 只建表不建库）
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 20s
+    restart: unless-stopped
 
-  app:
-    build: .
-    container_name: login-diagnosis-agent
+  auth:
+    build:
+      context: ./auth-service
+    container_name: login-agent-auth
     depends_on:
       mysql:
         condition: service_healthy
     environment:
-      SPRING_SQL_INIT_MODE: always
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/login_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      # 端口由环境变量注入（覆盖 application.yml 的 server.port，保持一致 8082）
+      SERVER_PORT: 8082
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/auth_demo?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123456}
-      BIGMODEL_API_KEY: ${BIGMODEL_API_KEY}
-      # 模型配置 API Key 的 AES-GCM 主密钥（Base64 32 字节）；缺失时主工程拒绝启动
-      MODEL_CONFIG_MASTER_KEY: ${MODEL_CONFIG_MASTER_KEY}
-      # 控制台管理员首次种子（仅 sys_user 为空时使用；已有用户时跳过，不读该变量），需要种子而缺失则拒绝启动
-      CONSOLE_ADMIN_PASSWORD: ${CONSOLE_ADMIN_PASSWORD}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}
+      # auth 的 internal.api-key 由该环境变量覆盖；必须与主工程 EVENTS_INTERNAL_KEY 同值
+      INTERNAL_API_KEY: ${EVENTS_INTERNAL_KEY:-dev-internal-key}
+      # 登录失败事件投递地址：容器内 localhost 指向 auth 自己，必须指向主工程服务名 app
+      AGENT_EVENT_URL: http://app:8081/api/events/login-failed
+      TZ: Asia/Shanghai
+    ports:
+      # 可选调试口（仅本机）；主工程通过内部网络 auth:8082 访问，不需要可直接删掉
+      - "127.0.0.1:8082:8082"
+    healthcheck:
+      # auth 无 actuator；/api/auth/me 未带 token 返回 401 即说明 HTTP 服务已就绪
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:8082/api/auth/me | grep -qE '^(200|401)$'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+    container_name: login-agent-app
+    depends_on:
+      mysql:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    environment:
+      SPRING_SQL_INIT_MODE: always
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/login_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}
+      # 智谱 Key 缺失时应用启动阶段会直接打外部接口报“身份验证失败”，信息不友好，故在 compose 层先拦截并明确提示
+      BIGMODEL_API_KEY: ${BIGMODEL_API_KEY:?请在 .env 中填写 BIGMODEL_API_KEY（智谱开放平台 API Key）}
+      # 以下两个必填变量用 `${VAR:-}` 注入（缺失时传空串），让应用启动时打出源码里的中文报错并拒绝启动
+      MODEL_CONFIG_MASTER_KEY: ${MODEL_CONFIG_MASTER_KEY:-}
+      CONSOLE_ADMIN_PASSWORD: ${CONSOLE_ADMIN_PASSWORD:-}
       CONSOLE_ADMIN_USERNAME: ${CONSOLE_ADMIN_USERNAME:-admin}
-      # 应用实际读取 QQ_EMAIL_USERNAME 作为 spring.mail.password（值为 QQ 邮箱 SMTP 授权码）
+      # application.yml 里 spring.mail.password 占位符无默认值，必须显式传（空串时邮件发送会失败并返回原因，不阻断主流程）
       QQ_EMAIL_USERNAME: ${QQ_EMAIL_USERNAME:-}
-      # 事件接收（X-Internal-Key）、AuthInternalClient 与 MCP Server 共用的内部密钥
-      # 需与 auth-service 的 internal.api-key 一致（本地默认 dev-internal-key）
       EVENTS_INTERNAL_KEY: ${EVENTS_INTERNAL_KEY:-dev-internal-key}
-      # auth-service 地址：AuthInternalClient、ConsoleAuthProxyController 与传给 MCP Server 的 AUTH_BASE_URL 均读取
-      # 容器内 localhost 指向容器自身，跨容器访问需显式指定可达地址
-      AUTH_BASE_URL: ${AUTH_BASE_URL:-http://localhost:8082}
+      # 主工程访问 auth 必须走容器服务名（AuthInternalClient / 控制台代理 / 传给 MCP Server 均读它）
+      AUTH_BASE_URL: http://auth:8082
+      # 覆盖 McpConfig 里 mcp.server.jar 的 Windows 默认绝对路径，指向镜像内置 MCP jar
+      MCP_SERVER_JAR: /app/mcp/login-mcp-server-1.0.0.jar
+      TASK_SLA_NEAR_SECONDS: ${TASK_SLA_NEAR_SECONDS:-1800}
+      TASK_SLA_OVERDUE_SECONDS: ${TASK_SLA_OVERDUE_SECONDS:-7200}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
       TZ: Asia/Shanghai
     ports:
       - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/api/health | grep -q OK"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: login-agent-frontend
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      # 对外端口与本地开发一致：浏览器打开 http://localhost:5173
+      - "5173:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
 
 volumes:
   mysql-data:
